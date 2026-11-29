@@ -142,22 +142,25 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
   );
 
   const tutup = async () => {
+    if (status === "Selesai") return;
+    if (/^\d+$/.test(currentSesi.id)) {
+      try {
+        await api(`/api/seller/auctions/${currentSesi.id}/end`, {
+          method: "PATCH",
+        });
+      } catch (err: any) {
+        console.error("Gagal mengakhiri lelang di backend:", err);
+        toast(err?.message || "Gagal mengakhiri lelang di server. Coba lagi.");
+        return;
+      }
+    }
     setStatus("Selesai");
     selesaikanSesi(currentSesi.id);
     if (currentSesi.bids.length) {
       setBayar("Menunggu Bayar");
       setBayarSisa(BATAS_BAYAR);
     }
-    if (/^\d+$/.test(currentSesi.id)) {
-      try {
-        await api(`/api/seller/auctions/${currentSesi.id}/end`, {
-          method: "PATCH",
-        });
-        toast("Sesi lelang berhasil diselesaikan di sistem & database!");
-      } catch (err: any) {
-        console.error("Gagal mengakhiri lelang di backend:", err);
-      }
-    }
+    toast("Lelang diakhiri! Pesanan otomatis dibuat & stok ikan dikurangi.");
   };
 
   // Otomatis sinkronkan ke database jika status lokal sudah Selesai namun backend belum selesai
@@ -290,8 +293,7 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
       toast("Sesi lelang dibatalkan");
     }
     if (aksi === "akhiri") {
-      tutup();
-      toast("Lelang diakhiri! Pesanan otomatis dibuat & stok ikan dikurangi.");
+      void tutup();
     }
     if (aksi === "tawar") {
       setWin(w => w + 1);
