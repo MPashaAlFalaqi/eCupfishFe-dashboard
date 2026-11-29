@@ -18,7 +18,6 @@ import Modal from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import { Button, Card } from "@/components/ui";
 import { api, ApiError, jsonBody } from "@/lib/api";
-import ResetDataButton from "@/components/ResetDataButton";
 
 type Key = "profil" | "pengiriman" | "notifikasi" | "keamanan";
 
@@ -43,14 +42,14 @@ interface MeResponse {
     username?: string | null;
     email: string;
     phoneNumber?: string | null;
-    role: "SUPERADMIN" | "ADMIN" | "BUYER";
+    role: "ADMIN" | "BUYER";
     sellerProfile?: SellerProfileData | null;
   };
 }
 
 const bagian: { key: Key; label: string; desc: string; icon: LucideIcon }[] = [
   { key: "profil", label: "Profil", desc: "Data pemilik dan toko", icon: User },
-  { key: "pengiriman", label: "Pengiriman", desc: "Alamat asal dan jam buka", icon: Truck },
+  { key: "pengiriman", label: "Pengiriman", desc: "Alamat asal pengiriman toko", icon: Truck },
   { key: "notifikasi", label: "Notifikasi", desc: "Pengingat yang Anda terima", icon: Bell },
   { key: "keamanan", label: "Keamanan", desc: "Email, username, kata sandi", icon: ShieldCheck },
 ];
@@ -108,7 +107,7 @@ export default function PengaturanPage() {
   const [notif, setNotif] = useState({
     notifyNewOrder: true,
     notifyClaim: true,
-    notifyLowStock: false,
+    notifyLowStock: true,
   });
 
   // Modal Ubah Kata Sandi
@@ -144,7 +143,7 @@ export default function PengaturanPage() {
         setNotif({
           notifyNewOrder: sp?.notifyNewOrder ?? true,
           notifyClaim: sp?.notifyClaim ?? true,
-          notifyLowStock: sp?.notifyLowStock ?? false,
+          notifyLowStock: sp?.notifyLowStock ?? true,
         });
       } catch (err) {
         if (!batal) {
@@ -167,14 +166,19 @@ export default function PengaturanPage() {
 
   const handleSimpan = async () => {
     setError("");
+    if (name.trim().length < 2) {
+      setError("Nama pemilik minimal 2 karakter.");
+      return;
+    }
+
     setSaving(true);
     try {
       const res = await api<MeResponse>("/api/me", {
         method: "PUT",
         body: jsonBody({
-          name: name.trim() || undefined,
-          username: username.trim() || undefined,
-          phoneNumber: phoneNumber.trim() || undefined,
+          name: name.trim(),
+          username: username.trim(),
+          phoneNumber: phoneNumber.trim(),
           sellerProfile: {
             businessName: businessName.trim() || "Betta Farm",
             description: description.trim() || null,
@@ -191,6 +195,27 @@ export default function PengaturanPage() {
 
       if (res.user) {
         sinkronProfilLokal(res.user);
+        setName(res.user.name ?? "");
+        setUsername(res.user.username ?? "");
+        setEmail(res.user.email ?? "");
+        setPhoneNumber(res.user.phoneNumber ?? "");
+
+        const sp = res.user.sellerProfile;
+        if (sp) {
+          setBusinessName(sp.businessName ?? "");
+          setOpenTime(sp.openTime ?? "08:00");
+          setCloseTime(sp.closeTime ?? "17:00");
+          setDescription(sp.description ?? "");
+          setOriginAddress(sp.originAddress ?? "");
+          setLocation(sp.location ?? "");
+          setCity(sp.city ?? "");
+          setPostalCode(sp.postalCode ?? "");
+          setNotif({
+            notifyNewOrder: sp.notifyNewOrder ?? true,
+            notifyClaim: sp.notifyClaim ?? true,
+            notifyLowStock: sp.notifyLowStock ?? true,
+          });
+        }
       }
 
       toast(`${aktif.label} berhasil disimpan`);
@@ -248,7 +273,6 @@ export default function PengaturanPage() {
       <Topbar
         title="Pengaturan Toko"
         subtitle="Kelola informasi profil, alamat pengiriman, preferensi notifikasi, dan keamanan akun."
-        action={<ResetDataButton label="Reset Data" />}
       />
 
       <div className="grid gap-4 lg:grid-cols-[250px_1fr]">

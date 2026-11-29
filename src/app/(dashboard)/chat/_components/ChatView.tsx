@@ -1,14 +1,15 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Send } from "lucide-react";
+import { ArrowLeft, Send, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import Topbar from "@/components/Topbar";
 import SearchInput from "@/components/SearchInput";
-import { Card } from "@/components/ui";
+import Modal from "@/components/Modal";
+import { useToast } from "@/components/Toast";
+import { Button, Card } from "@/components/ui";
 import { api, jsonBody, session } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
-import ResetDataButton from "@/components/ResetDataButton";
-import { chatList } from "@/lib/mock-data";
+import { getPusher } from "@/lib/pusher";
 
 interface ConvItem {
   id: number;
@@ -34,6 +35,7 @@ const quick = [
 ];
 
 export default function ChatView({ data }: { data?: any } = {}) {
+  const toast = useToast();
   const meId = session.user?.id;
   const [list, setList] = useState<ConvItem[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -41,6 +43,8 @@ export default function ChatView({ data }: { data?: any } = {}) {
   const [showChat, setShowChat] = useState(false);
   const [q, setQ] = useState("");
   const [text, setText] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<MsgItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -48,40 +52,37 @@ export default function ChatView({ data }: { data?: any } = {}) {
 
     const loadSyncMessages = async () => {
       try {
-        const res = await fetch("http://localhost:3000/api/chat/messages");
-        if (res.ok) {
-          const json = await res.json();
-          const remoteMsgs = json.data || [];
-          if (remoteMsgs.length > 0) {
-            const buyerMsg = remoteMsgs.find((m: any) => m.sender === "BUYER");
-            const buyerName = buyerMsg?.senderName || "Pembeli (Mobile)";
-            const lastMsg = remoteMsgs[remoteMsgs.length - 1];
+        const json = await api<{ data?: any[] }>("/api/chat/messages");
+        const remoteMsgs = json.data || [];
+        if (remoteMsgs.length > 0) {
+          const buyerMsg = remoteMsgs.find((m: any) => m.sender === "BUYER");
+          const buyerName = buyerMsg?.senderName || "Pembeli (Mobile)";
+          const lastMsg = remoteMsgs[remoteMsgs.length - 1];
 
-            const conv: ConvItem = {
-              id: 1,
-              buyer: { id: 101, name: buyerName },
-              product: { id: 201, name: "Tanya Penjual (Live Mobile)" },
-              lastMessage: lastMsg?.body || "Mulai percakapan...",
-              unreadCount: 0,
-            };
+          const conv: ConvItem = {
+            id: 1,
+            buyer: { id: 101, name: buyerName },
+            product: { id: 201, name: "Tanya Penjual (Live Mobile)" },
+            lastMessage: lastMsg?.body || "Mulai percakapan...",
+            unreadCount: 0,
+          };
 
-            setList([conv]);
-            setActiveId(1);
-            setMessages(
-              remoteMsgs.map((m: any, idx: number) => ({
-                id: m.id || idx + 1,
-                conversationId: 1,
-                senderId: m.sender === "SELLER" ? (meId ?? 1) : 101,
-                body: m.body,
-                createdAt: m.createdAt || new Date().toISOString(),
-              }))
-            );
-            return;
-          }
+          setList([conv]);
+          setActiveId(1);
+          setMessages(
+            remoteMsgs.map((m: any, idx: number) => ({
+              id: m.id || idx + 1,
+              conversationId: 1,
+              senderId: m.sender === "SELLER" ? (meId ?? 1) : 101,
+              body: m.body,
+              createdAt: m.createdAt || new Date().toISOString(),
+            }))
+          );
+          return;
         }
       } catch {}
 
-      // Jika kosong atau backend belum merespons pesan, biarkan list bersih dari nol
+      // Jika kosong, cek daftar percakapan database standar
       api<{ data: ConvItem[] }>("/api/conversations")
         .then((r) => {
           if (r.data && r.data.length > 0) {
@@ -101,16 +102,36 @@ export default function ChatView({ data }: { data?: any } = {}) {
     };
 
     loadSyncMessages();
-    timer = setInterval(loadSyncMessages, 2000);
+    timer = setInterval(loadSyncMessages, 10000);
 
     return () => clearInterval(timer);
   }, [meId]);
 
   useEffect(() => {
     if (!activeId) return;
-    api<{ data: MsgItem[] }>(`/api/conversations/${activeId}/messages`).then(
-      (r) => setMessages(r.data)
-    );
+
+    if (activeId === 1) {
+      api<{ data?: any[] }>("/api/chat/messages")
+        .then((json) => {
+          if (json?.data && Array.isArray(json.data)) {
+            setMessages(
+              json.data.map((m: any, idx: number) => ({
+                id: m.id || idx + 1,
+                conversationId: 1,
+                senderId: m.sender === "SELLER" ? (meId ?? 1) : 101,
+                body: m.body,
+                createdAt: m.createdAt || new Date().toISOString(),
+              }))
+            );
+          }
+        })
+        .catch(() => {});
+    } else {
+      api<{ data: MsgItem[] }>(`/api/conversations/${activeId}/messages`)
+        .then((r) => setMessages(r.data))
+        .catch(() => {});
+    }
+
     setList((prev) =>
       prev.map((c) => (c.id === activeId ? { ...c, unreadCount: 0 } : c))
     );
@@ -119,9 +140,18 @@ export default function ChatView({ data }: { data?: any } = {}) {
     sock.emit("chat:join", activeId);
     const onNewMsg = (msg: MsgItem) => {
       if (msg.conversationId === activeId) {
-        setMessages((prev) =>
-          prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
-        );
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          if (
+            prev.length > 0 &&
+            prev[prev.length - 1].body === msg.body &&
+            prev[prev.length - 1].senderId === msg.senderId &&
+            Math.abs(new Date(prev[prev.length - 1].createdAt).getTime() - new Date(msg.createdAt).getTime()) < 2500
+          ) {
+            return prev;
+          }
+          return [...prev, msg];
+        });
       }
       setList((prev) =>
         prev.map((c) =>
@@ -129,10 +159,67 @@ export default function ChatView({ data }: { data?: any } = {}) {
         )
       );
     };
+    const onDeleted = (deletedId: number) => {
+      if (!deletedId) return;
+      setMessages((prev) => {
+        const next = prev.filter((m) => Number(m.id) !== Number(deletedId));
+        const lastRemaining = next[next.length - 1];
+        setList((prevList) =>
+          prevList.map((c) =>
+            c.id === activeId
+              ? { ...c, lastMessage: lastRemaining?.body ?? "Mulai percakapan..." }
+              : c
+          )
+        );
+        return next;
+      });
+    };
+    const onSocketDeleted = (payload: any) => {
+      const msgId = Number(payload?.messageId);
+      if (!msgId) return;
+      if (
+        payload?.conversationId === activeId ||
+        payload?.syncConversationId === activeId ||
+        activeId === 1
+      ) {
+        onDeleted(msgId);
+      }
+    };
     sock.on("chat:message", onNewMsg);
+    sock.on("chat:deleted", onSocketDeleted);
     sock.on("chat:global", (data: any) => {
       if (data?.message) onNewMsg(data.message);
     });
+
+    // Pusher Channels Realtime Subscription (private-chat-{conversationId})
+    const pusher = getPusher();
+    const channelName = `private-chat-${activeId}`;
+    let pusherChannel: any = null;
+
+    if (pusher) {
+      pusherChannel = pusher.subscribe(channelName);
+      pusherChannel.bind("new-message", (data: any) => {
+        const isFromSeller =
+          data.sender === "BUYER"
+            ? false
+            : data.sender === "SELLER" ||
+              data.senderId === 1 ||
+              (meId != null && data.senderId === meId) ||
+              (data.senderName && String(data.senderName).toLowerCase().includes("(penjual)"));
+        const incoming: MsgItem = {
+          id: data.id || Date.now(),
+          conversationId: data.conversationId || activeId,
+          senderId: isFromSeller ? (meId ?? 1) : 101,
+          body: data.body,
+          createdAt: data.createdAt || new Date().toISOString(),
+        };
+        onNewMsg(incoming);
+      });
+      pusherChannel.bind("message-deleted", (data: any) => {
+        const msgId = Number(data?.messageId);
+        if (msgId) onDeleted(msgId);
+      });
+    }
 
     // Cross-tab / Broadcast sync
     let chatBc: BroadcastChannel | null = null;
@@ -195,7 +282,12 @@ export default function ChatView({ data }: { data?: any } = {}) {
 
     return () => {
       sock.off("chat:message", onNewMsg);
+      sock.off("chat:deleted", onSocketDeleted);
       sock.off("chat:global");
+      if (pusher && pusherChannel) {
+        pusherChannel.unbind_all();
+        pusher.unsubscribe(channelName);
+      }
       if (chatBc) chatBc.close();
       window.removeEventListener("storage", handleChatStorage);
     };
@@ -210,43 +302,50 @@ export default function ChatView({ data }: { data?: any } = {}) {
     const bodyText = t.trim();
     setText("");
 
-    // Kirim ke universal backend relay endpoint untuk mobile
-    try {
-      fetch("http://localhost:3000/api/chat/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sender: "SELLER",
-          senderName: "Betta King Jakarta (Penjual Official)",
+    // Jika percakapan relay instan dengan mobile pembeli (channel 1)
+    if (activeId === 1) {
+      try {
+        const json = await api<{ data?: { id?: number | string; createdAt?: string } }>(
+          "/api/chat/messages",
+          {
+            method: "POST",
+            body: jsonBody({
+              sender: "SELLER",
+              body: bodyText,
+            }),
+          }
+        );
+        const newMsg: MsgItem = {
+          id: Number(json.data?.id) || Date.now(),
+          conversationId: 1,
+          senderId: meId ?? 1,
           body: bodyText,
-        }),
-      }).catch(() => {});
-    } catch {}
+          createdAt: json.data?.createdAt || new Date().toISOString(),
+        };
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === newMsg.id)) return prev;
+          if (
+            prev.length > 0 &&
+            prev[prev.length - 1].body === newMsg.body &&
+            prev[prev.length - 1].senderId === newMsg.senderId &&
+            Math.abs(new Date(prev[prev.length - 1].createdAt).getTime() - new Date(newMsg.createdAt).getTime()) < 2500
+          ) {
+            return prev;
+          }
+          return [...prev, newMsg];
+        });
+        setList((prev) =>
+          prev.map((c) =>
+            c.id === 1 ? { ...c, lastMessage: bodyText } : c
+          )
+        );
+      } catch (err) {
+        console.error("Gagal mengirim pesan chat sync:", err);
+      }
+      return;
+    }
 
-    // Broadcast ke pembeli mobile secara realtime
-    try {
-      const bc = new BroadcastChannel("ecupfish_chat_bus");
-      bc.postMessage({
-        type: "SELLER_MESSAGE",
-        conversationId: activeId,
-        body: bodyText,
-        createdAt: new Date().toISOString(),
-      });
-      bc.close();
-    } catch {}
-    try {
-      localStorage.setItem(
-        "ecupfish_chat_sync",
-        JSON.stringify({
-          type: "SELLER_MESSAGE",
-          conversationId: activeId,
-          body: bodyText,
-          createdAt: new Date().toISOString(),
-          ts: Date.now(),
-        })
-      );
-    } catch {}
-
+    // Untuk percakapan database standar (activeId > 1)
     try {
       const res = await api<{ data: MsgItem }>(
         `/api/conversations/${activeId}/messages`,
@@ -254,6 +353,11 @@ export default function ChatView({ data }: { data?: any } = {}) {
       );
       setMessages((prev) =>
         prev.some((m) => m.id === res.data.id) ? prev : [...prev, res.data]
+      );
+      setList((prev) =>
+        prev.map((c) =>
+          c.id === activeId ? { ...c, lastMessage: bodyText } : c
+        )
       );
     } catch {
       // Fallback live real-time local message
@@ -273,6 +377,37 @@ export default function ChatView({ data }: { data?: any } = {}) {
     }
   };
 
+  const handleDeleteMessage = async () => {
+    if (!deleteTarget || !activeId) return;
+    setDeleting(true);
+    try {
+      const url =
+        activeId === 1
+          ? `/api/chat/messages/${deleteTarget.id}`
+          : `/api/conversations/${activeId}/messages/${deleteTarget.id}`;
+      await api(url, { method: "DELETE" });
+
+      setMessages((prev) => {
+        const next = prev.filter((m) => Number(m.id) !== Number(deleteTarget.id));
+        const lastRemaining = next[next.length - 1];
+        setList((prevList) =>
+          prevList.map((c) =>
+            c.id === activeId
+              ? { ...c, lastMessage: lastRemaining?.body ?? "Mulai percakapan..." }
+              : c
+          )
+        );
+        return next;
+      });
+      setDeleteTarget(null);
+      toast("Pesan berhasil dihapus");
+    } catch {
+      toast("Gagal menghapus pesan.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const cur = list.find((c) => c.id === activeId);
   const shown = list.filter((c) =>
     [c.buyer.name, c.product?.name ?? ""].some((v) =>
@@ -285,7 +420,6 @@ export default function ChatView({ data }: { data?: any } = {}) {
       <Topbar
         title="Chat"
         subtitle="Percakapan real-time dengan pembeli ikan cupang"
-        action={<ResetDataButton label="Reset Data" />}
       />
       <div className="grid h-[calc(100vh-11rem)] min-h-[460px] gap-4 lg:grid-cols-[340px_1fr]">
         <Card
@@ -372,15 +506,25 @@ export default function ChatView({ data }: { data?: any } = {}) {
 
               <div className="flex-1 space-y-2.5 overflow-y-auto bg-primary-50/40 p-4">
                 {messages.map((m) => {
-                  const mine = m.senderId === meId;
+                  const mine = meId ? m.senderId === meId : m.senderId === 1;
                   return (
                     <div
                       key={m.id}
                       className={clsx(
-                        "flex",
+                        "group flex items-end gap-1.5",
                         mine ? "justify-end" : "justify-start"
                       )}
                     >
+                      {mine && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(m)}
+                          title="Hapus pesan"
+                          className="mb-1 rounded-md p-1 text-primary-300 opacity-70 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                       <div
                         className={clsx(
                           "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm",
@@ -402,6 +546,16 @@ export default function ChatView({ data }: { data?: any } = {}) {
                           })}
                         </span>
                       </div>
+                      {!mine && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(m)}
+                          title="Hapus pesan"
+                          className="mb-1 rounded-md p-1 text-primary-300 opacity-70 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -445,6 +599,37 @@ export default function ChatView({ data }: { data?: any } = {}) {
           )}
         </Card>
       </div>
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Hapus Pesan?"
+        subtitle="Pesan ini akan dihapus secara permanen dari percakapan."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleting}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              onClick={handleDeleteMessage}
+              disabled={deleting}
+              className="!bg-red-600 hover:!bg-red-700"
+            >
+              {deleting ? "Menghapus..." : "Hapus"}
+            </Button>
+          </>
+        }
+      >
+        <p className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-800">
+          “{deleteTarget?.body}”
+        </p>
+      </Modal>
     </>
   );
 }

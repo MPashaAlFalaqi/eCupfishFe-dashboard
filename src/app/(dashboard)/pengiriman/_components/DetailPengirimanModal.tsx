@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Check, Copy, Home, Printer, Truck } from "lucide-react";
+import { Check, Copy, Home, Printer, Trash2, Truck, Loader2 } from "lucide-react";
 import clsx from "clsx";
 import Modal from "@/components/Modal";
 import { Button } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 import { useDashboardData } from "@/components/DashboardDataProvider";
+import { api, jsonBody, fileUrl } from "@/lib/api";
 import type { Pengiriman, StatusKirim } from "@/lib/types";
 import StatusBadge from "./StatusBadge";
 
@@ -40,19 +41,38 @@ const sub = "text-sm font-semibold text-primary-500";
 export default function DetailPengirimanModal({
   data,
   onClose,
+  onUpdated,
+  onDelete,
 }: {
   data: Pengiriman | null;
   onClose: () => void;
+  onUpdated?: () => void;
+  onDelete?: (id: string) => void;
 }) {
   const { updatePengiriman, selesaikanPesanan } = useDashboardData();
   const toast = useToast();
   const [kurirInput, setKurirInput] = useState("");
   const [resiInput, setResiInput] = useState("");
   const [statusInput, setStatusInput] = useState<StatusKirim>("Diproses");
+  const [saving, setSaving] = useState(false);
+
+  const KURIR_OPSI = [
+    "JNE YES",
+    "TIKI ONS",
+    "J&T Express",
+    "Kurir Instant / Sameday",
+  ];
+
+  const getResiPrefix = (kurir: string) => {
+    if (kurir.startsWith("TIKI")) return "TIKI";
+    if (kurir.startsWith("J&T")) return "JNT";
+    if (kurir.startsWith("Kurir Instant")) return "INST";
+    return "JNE";
+  };
 
   useEffect(() => {
     if (data) {
-      setKurirInput(data.kurir);
+      setKurirInput(KURIR_OPSI.includes(data.kurir) ? data.kurir : "JNE YES");
       setResiInput(data.resi === "—" ? "" : data.resi);
       setStatusInput(data.status);
     }
@@ -61,21 +81,64 @@ export default function DetailPengirimanModal({
   if (!data) return null;
 
   const now = stage[statusInput];
-  const kurirOpsi = ["JNE Live Fish", "Dayak Fresh", "Kurir Tambak Sendiri"];
 
-  const handleSimpan = () => {
-    if (statusInput === "Diterima") {
-      selesaikanPesanan(data.id);
-      toast("Pesanan telah selesai! Dana escrow diteruskan ke rekening dan ulasan dibuat.");
-    } else {
-      updatePengiriman(data.id, {
-        kurir: kurirInput,
-        resi: resiInput.trim() || "—",
-        status: statusInput,
-      });
-      toast("Status & info pengiriman diperbarui");
+  const handleSimpan = async () => {
+    setSaving(true);
+    try {
+      const cleanId = data.id.replace(/\D/g, "") || data.id;
+      const isNumeric = /^\d+$/.test(cleanId);
+      const resiTrimmed = resiInput.trim();
+      const chosenKurir = kurirInput || "JNE YES";
+
+      if (isNumeric) {
+        // Simpan nomor resi & kurir jika diisi atau status diubah menjadi Dalam Pengiriman
+        if (resiTrimmed || statusInput === "Dalam Pengiriman") {
+          const prefix = getResiPrefix(chosenKurir);
+          const finalResi =
+            resiTrimmed ||
+            `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+          await api(`/api/seller/orders/${cleanId}/ship`, {
+            method: "POST",
+            body: jsonBody({
+              courier: chosenKurir,
+              trackingNumber: finalResi,
+            }),
+          });
+        }
+
+        // Tangani update status Selesai atau Diproses
+        if (statusInput === "Diterima") {
+          await api(`/api/seller/orders/${cleanId}/status`, {
+            method: "PATCH",
+            body: jsonBody({ status: "COMPLETED" }),
+          });
+        } else if (statusInput === "Diproses" && !resiTrimmed) {
+          await api(`/api/seller/orders/${cleanId}/status`, {
+            method: "PATCH",
+            body: jsonBody({ status: "PACKING" }),
+          });
+        }
+      }
+
+      if (statusInput === "Diterima") {
+        selesaikanPesanan(data.id);
+        toast("Pesanan telah selesai! Dana escrow siap dicairkan.");
+      } else {
+        updatePengiriman(data.id, {
+          kurir: kurirInput,
+          resi: resiTrimmed || "—",
+          status: statusInput,
+        });
+        toast("Status & info pengiriman berhasil diperbarui di database.");
+      }
+
+      if (onUpdated) onUpdated();
+      onClose();
+    } catch (err: any) {
+      toast(err?.message || "Gagal memperbarui info pengiriman.");
+    } finally {
+      setSaving(false);
     }
-    onClose();
   };
 
   return (
@@ -92,26 +155,68 @@ export default function DetailPengirimanModal({
       }
       footer={
         <>
-          <a href={`/label/${data.id.slice(1)}`} target="_blank" rel="noreferrer">
+          <a
+            href={`/label/${data.id.replace(/\D/g, '') || data.id}`}
+            target="_blank"
+            rel="noreferrer"
+          >
             <Button variant="outline">
               <Printer size={16} />
               Cetak Label
             </Button>
           </a>
-          <Button variant="outline" onClick={onClose}>
+          {onDelete && (
+            <Button
+              variant="outline"
+              className="!border-red-200 !text-red-600 hover:!bg-red-50"
+              disabled={saving}
+              onClick={() => {
+                onDelete(data.id);
+                onClose();
+              }}
+            >
+              <Trash2 size={16} />
+              Hapus
+            </Button>
+          )}
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             Tutup
           </Button>
-          <Button onClick={handleSimpan}>
-            <Check size={16} />
-            Simpan Perubahan
+          <Button onClick={handleSimpan} disabled={saving}>
+            {saving ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Menyimpan...
+              </>
+            ) : (
+              <>
+                <Check size={16} />
+                Simpan Perubahan
+              </>
+            )}
           </Button>
         </>
       }
     >
       <div className="flex items-center gap-3">
-        <div className="h-11 w-11 shrink-0 rounded-xl bg-primary-200" />
+        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-primary-100 bg-primary-100">
+          {data.fotoUrl ? (
+            <img
+              src={fileUrl(data.fotoUrl)}
+              alt={data.ikan}
+              className="h-full w-full object-cover"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = "none";
+              }}
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-primary-400 text-lg">
+              🐟
+            </div>
+          )}
+        </div>
         <div className="min-w-0 flex-1">
-          <p className="font-bold">{data.ikan}</p>
+          <p className="font-bold text-primary-950 truncate">{data.ikan}</p>
           <p className="text-xs text-primary-400">
             Grade {data.grade} · Dikirim {data.tanggalKirim}
           </p>
@@ -128,7 +233,7 @@ export default function DetailPengirimanModal({
             value={kurirInput}
             onChange={e => setKurirInput(e.target.value)}
           >
-            {kurirOpsi.map(k => (
+            {KURIR_OPSI.map(k => (
               <option key={k} value={k}>
                 {k}
               </option>
@@ -140,11 +245,12 @@ export default function DetailPengirimanModal({
             <label className="label !mb-0">Nomor Resi</label>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const prefix = getResiPrefix(kurirInput || "JNE YES");
                 setResiInput(
-                  `JNE-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
-                )
-              }
+                  `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
+                );
+              }}
               className="text-xs font-semibold text-primary-600 hover:text-primary-800 underline"
             >
               Buat Resi Otomatis

@@ -3,14 +3,20 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Toggle from "@/components/Toggle";
 import { useToast } from "@/components/Toast";
-import { Check } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import Topbar from "@/components/Topbar";
 import FormField from "@/components/FormField";
 import { Button, Card } from "@/components/ui";
 import { useDashboardData } from "@/components/DashboardDataProvider";
+import { api, jsonBody } from "@/lib/api";
 import type { Grade, Ikan } from "@/lib/types";
+import {
+  GRADE_TO_BACKEND,
+  type ApiCategory,
+  type ApiProduct,
+} from "@/lib/products";
 import MediaUploader, { type MediaItem } from "./MediaUploader";
-import AiScanner from "./AiScanner";
+import AiScanner, { type HasilScanGemini } from "./AiScanner";
 
 function ekstrakJenis(nama: string): string {
   const bersih = nama.replace(/^cupang\s+/i, "").trim();
@@ -33,6 +39,25 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
   const [varian, setVarian] = useState(ikan?.varian ?? "");
   const [kesehatan, setKesehatan] = useState(ikan?.kesehatan ?? "");
   const [publish, setPublish] = useState(ikan?.publish ?? true);
+  const [fotoUrl, setFotoUrl] = useState<string>(ikan?.fotoUrl ?? "");
+  const [catatan, setCatatan] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // Categories from API
+  const [categories, setCategories] = useState<ApiCategory[]>([]);
+  const [categoryId, setCategoryId] = useState<number>(0);
+
+  // Load categories on mount
+  useEffect(() => {
+    api<{ data: ApiCategory[] }>("/api/categories")
+      .then((r) => {
+        if (r.data?.length) {
+          setCategories(r.data);
+          if (!categoryId) setCategoryId(r.data[0].id);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (ikan) {
@@ -44,12 +69,99 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
       setVarian(ikan.varian);
       setKesehatan(ikan.kesehatan);
       setPublish(ikan.publish);
+      setFotoUrl(ikan.fotoUrl ?? "");
+      if (ikan.categoryId) setCategoryId(ikan.categoryId);
+      if (ikan.fotoUrl && media.length === 0) {
+        setMedia([
+          {
+            id: `foto-${ikan.id}`,
+            name: ikan.nama,
+            url: ikan.fotoUrl,
+            type: "image",
+            size: 0,
+          },
+        ]);
+      }
     }
   }, [ikan]);
 
   const edit = !!ikan;
 
-  const handleSubmit = (e: FormEvent) => {
+  const fotoPertama = media.find((m) => m.type === "image")?.file ?? null;
+
+  const handleMediaChange = (items: MediaItem[]) => {
+    setMedia(items);
+    const img = items.find((m) => m.type === "image");
+    if (img?.file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const base64 = e.target?.result as string;
+        if (base64) setFotoUrl(base64);
+      };
+      reader.readAsDataURL(img.file);
+    } else if (img?.url) {
+      setFotoUrl(img.url);
+    }
+  };
+
+  const handleHasilScan = (hasil: HasilScanGemini, fileScanned?: File | null) => {
+    if (!hasil.is_fish || hasil.is_betta === false) return;
+
+    const jenis = hasil.jenis_ikan?.trim() || "";
+    const pola = hasil.pola_warna?.trim() || "";
+    const namaLengkap =
+      pola && !jenis.toLowerCase().includes(pola.toLowerCase())
+        ? `${jenis} ${pola}`
+        : jenis;
+
+    if (namaLengkap) {
+      setNama(namaLengkap);
+
+      // Auto-select category based on AI result
+      if (categories.length > 0) {
+        const lower = namaLengkap.toLowerCase();
+        const matched = categories.find((c) =>
+          lower.includes(c.name.toLowerCase()) ||
+          lower.includes(c.slug.toLowerCase())
+        );
+        if (matched) setCategoryId(matched.id);
+      }
+    }
+    if (hasil.grade) {
+      setGrade(hasil.grade);
+    }
+    if (hasil.kesehatan) {
+      setKesehatan(hasil.kesehatan);
+    }
+
+    // Ambil foto hasil scan agar langsung tampil di tabel stok
+    if (fileScanned) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const base64 = e.target?.result as string;
+        if (base64) {
+          setFotoUrl(base64);
+        }
+      };
+      reader.readAsDataURL(fileScanned);
+
+      // Masukkan juga ke card Foto / Video Ikan jika masih kosong
+      if (media.length === 0) {
+        setMedia([
+          {
+            id: `scan-${Date.now()}`,
+            name: fileScanned.name,
+            url: URL.createObjectURL(fileScanned),
+            type: "image",
+            size: fileScanned.size,
+            file: fileScanned,
+          },
+        ]);
+      }
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const namaTrim = nama.trim();
     if (!namaTrim) {
@@ -59,36 +171,102 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
 
     const stokNum = Math.max(0, Number(stok) || 0);
     const usiaNum = Math.max(1, Number(usia) || 1);
-    const hargaNum = Math.max(0, Number(harga) || 0);
-    const warna: Ikan["warna"] =
-      grade === "A" ? "gold" : grade === "B" ? "blue" : "navy";
+    const hargaNum = Math.max(1000, Number(harga) || 1000);
 
-    const payload: Omit<Ikan, "id"> = {
-      nama: namaTrim,
-      jenis: ekstrakJenis(namaTrim),
-      grade,
-      usia: usiaNum,
-      stok: stokNum,
-      harga: hargaNum,
-      publish,
-      varian: varian.trim() || "Akuarium A-01 · Sortir",
-      status: stokNum > 0 ? "Tersedia" : "Habis",
-      kesehatan: kesehatan.trim() || "Sehat, nafsu makan baik, siap jual",
-      warna,
-    };
-
-    if (edit && ikan) {
-      updateIkan(ikan.id, payload);
-      toast("Perubahan data ikan disimpan");
-    } else {
-      addIkan({
-        id: `ik-${Date.now()}`,
-        ...payload,
-      });
-      toast("Data ikan baru berhasil ditambahkan");
+    // Determine categoryId: use selected or first available
+    const catId = categoryId || categories[0]?.id;
+    if (!catId) {
+      toast("Kategori belum tersedia. Pastikan backend berjalan.");
+      return;
     }
 
-    router.push("/stok");
+    const backendGrade = GRADE_TO_BACKEND[grade] ?? "PET";
+
+    const body = {
+      name: namaTrim,
+      categoryId: catId,
+      grade: backendGrade,
+      ageMonths: usiaNum,
+      price: hargaNum,
+      stock: stokNum,
+      listed: publish,
+      tankLocation: varian.trim() || undefined,
+      healthDescription: kesehatan.trim() || undefined,
+      notes: catatan.trim() || undefined,
+    };
+
+    setSaving(true);
+    try {
+      if (edit && ikan) {
+        // Update existing product
+        const numericId = ikan.id;
+        if (/^\d+$/.test(numericId)) {
+          await api<{ data: ApiProduct }>(`/api/seller/products/${numericId}`, {
+            method: "PUT",
+            body: jsonBody(body),
+          });
+
+          // Upload new media files if any
+          const imageFiles = media.filter((m) => m.file);
+          if (imageFiles.length > 0) {
+            const formData = new FormData();
+            imageFiles.forEach((m) => {
+              if (m.file) formData.append("files", m.file);
+            });
+            await api(`/api/seller/products/${numericId}/media`, {
+              method: "POST",
+              body: formData,
+            }).catch(() => {});
+          }
+        }
+
+        updateIkan(ikan.id, {
+          nama: namaTrim,
+          grade,
+          usia: usiaNum,
+          stok: stokNum,
+          harga: hargaNum,
+          publish,
+          varian: varian.trim() || "Akuarium A-01 · Sortir",
+          kesehatan: kesehatan.trim(),
+          fotoUrl: fotoUrl || undefined,
+          categoryId: catId,
+        });
+
+        toast("Perubahan data ikan disimpan");
+      } else {
+        // Create new product
+        const result = await api<{ data: ApiProduct }>("/api/seller/products", {
+          method: "POST",
+          body: jsonBody(body),
+        });
+
+        const newProductId = result.data.id;
+
+        // Upload media files if any
+        const imageFiles = media.filter((m) => m.file);
+        if (imageFiles.length > 0) {
+          const formData = new FormData();
+          imageFiles.forEach((m) => {
+            if (m.file) formData.append("files", m.file);
+          });
+          await api(`/api/seller/products/${newProductId}/media`, {
+            method: "POST",
+            body: formData,
+          });
+        }
+
+        toast("Data ikan baru berhasil ditambahkan");
+      }
+
+      router.push("/stok");
+    } catch (err: any) {
+      const msg =
+        err?.message || "Gagal menyimpan data. Pastikan backend berjalan dan Anda sudah login.";
+      toast(msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -102,8 +280,12 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
         className="grid gap-4 lg:grid-cols-[340px_1fr]"
       >
         <div className="space-y-4 self-start">
-          <MediaUploader onChange={setMedia} />
-          <AiScanner onTerapkan={setKesehatan} />
+          <MediaUploader value={media} onChange={handleMediaChange} />
+          <AiScanner
+            fileFoto={fotoPertama}
+            onHasil={handleHasilScan}
+            onTerapkan={setKesehatan}
+          />
         </div>
         <Card>
           <h3 className="mb-4 font-semibold">Detail Ikan</h3>
@@ -128,6 +310,21 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
                 <option value="C">Grade C</option>
               </select>
             </FormField>
+            {categories.length > 0 && (
+              <FormField label="Kategori">
+                <select
+                  className="input"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(Number(e.target.value))}
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            )}
             <FormField label="Usia (bulan)">
               <input
                 className="input"
@@ -152,7 +349,7 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
               <input
                 className="input"
                 type="number"
-                min={0}
+                min={1000}
                 placeholder="cth. 85000"
                 value={harga}
                 onChange={e => setHarga(e.target.value)}
@@ -194,7 +391,13 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
             </div>
             <div className="sm:col-span-2">
               <FormField label="Catatan tambahan">
-                <textarea className="input" rows={2} placeholder="Opsional" />
+                <textarea
+                  className="input"
+                  rows={2}
+                  placeholder="Opsional"
+                  value={catatan}
+                  onChange={e => setCatatan(e.target.value)}
+                />
               </FormField>
             </div>
           </div>
@@ -206,9 +409,18 @@ export default function IkanForm({ ikan }: { ikan?: Ikan }) {
             >
               Batal
             </Button>
-            <Button type="submit">
-              <Check size={16} />
-              {edit ? "Simpan Perubahan" : "Simpan Data"}
+            <Button type="submit" disabled={saving}>
+              {saving ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  Menyimpan...
+                </>
+              ) : (
+                <>
+                  <Check size={16} />
+                  {edit ? "Simpan Perubahan" : "Simpan Data"}
+                </>
+              )}
             </Button>
           </div>
         </Card>

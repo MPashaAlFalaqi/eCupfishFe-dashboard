@@ -20,14 +20,22 @@ const MAX_MB = 20;
 
 export default function MediaUploader({
   onChange,
+  value,
 }: {
   onChange: (items: MediaItem[]) => void;
+  value?: MediaItem[];
 }) {
-  const [items, setItems] = useState<MediaItem[]>([]);
+  const [items, setItems] = useState<MediaItem[]>(value ?? []);
   const [errors, setErrors] = useState<string[]>([]);
   const [drag, setDrag] = useState(false);
   const ref = useRef(items);
   ref.current = items;
+
+  useEffect(() => {
+    if (value) {
+      setItems(value);
+    }
+  }, [value]);
 
   useEffect(() => () => ref.current.forEach((i) => URL.revokeObjectURL(i.url)), []);
 

@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { api, ApiError, session, type Role, type SessionUser } from "@/lib/api";
 
 export default function AuthGuard({
-  roles,
+  roles = ["ADMIN"],
   children,
 }: {
-  roles: Role[];
+  roles?: Role[];
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -20,12 +20,15 @@ export default function AuthGuard({
     (async () => {
       try {
         if (!session.token) {
+          session.clear();
           router.replace("/login");
           return;
         }
         const { user } = await api<{ user: SessionUser }>("/api/me");
         if (!roles.includes(user.role)) {
-          throw new Error(`Peran akun (${user.role}) tidak diizinkan membuka halaman ini.`);
+          session.clear();
+          router.replace("/login");
+          return;
         }
         if (!batal) setSiap(true);
       } catch (err) {
@@ -37,12 +40,16 @@ export default function AuthGuard({
             ? err.message
             : "Gagal memverifikasi sesi ke /api/me";
 
-        // Hanya tendang ke login jika memang 401/403 (token tidak valid / role salah)
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           session.clear();
           router.replace("/login");
-        } else if (session.user && roles.includes(session.user.role)) {
-          // Fallback sesi lokal jika server backend offline/demo
+        } else if (
+          err instanceof ApiError &&
+          err.status === 0 &&
+          session.user &&
+          roles.includes(session.user.role)
+        ) {
+          // Fallback sesi lokal hanya jika server offline dan role sesuai
           if (!batal) setSiap(true);
         } else if (!batal) {
           setGagal(pesan);

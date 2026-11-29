@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import clsx from "clsx";
-import { AlertTriangle, Gavel, Package, Truck, Wallet } from "lucide-react";
+import { AlertTriangle, Gavel, Package, Truck, Wallet, CheckCircle2 } from "lucide-react";
 import Topbar from "@/components/Topbar";
 import StatCard from "@/components/StatCard";
 import DataTable, { type Column } from "@/components/DataTable";
@@ -12,9 +12,11 @@ import { rp } from "@/lib/format";
 import { rpRingkas } from "@/lib/laporan";
 import PenjualanChart from "./_components/PenjualanChart";
 import LelangBerlangsung from "./_components/LelangBerlangsung";
-import ResetDataButton from "@/components/ResetDataButton";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+import { toIkan, type ApiProduct } from "@/lib/products";
+import { deduplicatePesanan } from "@/lib/orders";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,7 @@ interface RowTindakan {
   pembeli: string;
   total: string;
   status: string;
+  sumber: "Beli langsung" | "Lelang";
   warna: "blue" | "gold";
 }
 
@@ -38,26 +41,48 @@ const columns: Column<RowTindakan>[] = [
   {
     header: "Ikan & Pesanan",
     cell: r => (
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <div
           className={clsx(
-            "h-10 w-10 shrink-0 rounded-xl",
-            r.warna === "gold" ? "bg-secondary-200" : "bg-primary-200"
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold",
+            r.warna === "gold"
+              ? "bg-secondary-100 text-secondary-800 border border-secondary-200"
+              : "bg-primary-100 text-primary-800"
           )}
-        />
+        >
+          {r.sumber === "Lelang" ? "🔨" : "🛍️"}
+        </div>
         <div>
-          <p className="font-bold">{r.ikan}</p>
-          <p className="text-xs text-primary-400">
-            {r.id} · {r.pembeli}
+          <p className="font-bold text-sm text-primary-900 truncate max-w-[180px] sm:max-w-[220px]">
+            {r.ikan}
+          </p>
+          <p className="text-[11px] text-primary-400">
+            #{r.id} · {r.pembeli}
           </p>
         </div>
       </div>
     ),
   },
-  { header: "Total", cell: r => <b>{r.total}</b> },
+  {
+    header: "Total",
+    cell: r => <b className="text-primary-900 text-sm">{r.total}</b>,
+  },
   {
     header: "Status",
     cell: r => <Pill tone={statusTone[r.status] ?? "blue"}>{r.status}</Pill>,
+  },
+  {
+    header: "Aksi",
+    cell: r => (
+      <Link href={r.status === "Dikemas" ? "/pengiriman" : "/pesanan"}>
+        <Button
+          variant={r.status === "Dibayar" ? "gold" : "primary"}
+          className="!px-3 !py-1 !text-xs whitespace-nowrap"
+        >
+          {r.status === "Dibayar" ? "Kemas" : r.status === "Dikemas" ? "Kirim" : "Detail"}
+        </Button>
+      </Link>
+    ),
   },
 ];
 
@@ -70,7 +95,7 @@ const bar = {
 export default function DashboardPage() {
   const [namaAdmin, setNamaAdmin] = useState("Admin");
   const router = useRouter();
-  const { ikan, pesanan, pengiriman, pembayaran, sesi, klaim } = useDashboardData();
+  const { ikan, setIkan, pesanan, pengiriman, pembayaran, sesi, klaim } = useDashboardData();
 
   useEffect(() => {
     const token =
@@ -88,7 +113,16 @@ export default function DashboardPage() {
         }
       } catch {}
     }
-  }, [router]);
+
+    // Ambil data produk stok terkini dari database MySQL
+    api<{ data: ApiProduct[] }>("/api/seller/products?limit=100")
+      .then((r) => {
+        if (r && Array.isArray(r.data)) {
+          setIkan(r.data.map(toIkan));
+        }
+      })
+      .catch(() => {});
+  }, [router, setIkan]);
 
   // Sinkronisasi seluruh metrik dari context
   const totalPendapatan = pembayaran
@@ -96,7 +130,7 @@ export default function DashboardPage() {
     .reduce((n, b) => n + (b.kotor - b.komisi - b.gateway), 0);
 
   const totalStok = ikan.reduce((n, i) => n + i.stok, 0);
-  const varianHampirHabis = ikan.filter(i => i.stok <= 200).length;
+  const varianHampirHabis = ikan.filter(i => i.stok <= (i.ambangBatas ?? 5)).length;
 
   const lelangLive = sesi.filter(s => s.status === "Live");
   const totalPenawar = new Set(
@@ -108,8 +142,10 @@ export default function DashboardPage() {
   ).length;
   const terlambat = pengiriman.filter(k => k.status === "Terlambat").length;
 
-  const pesananAktif: RowTindakan[] = pesanan
-    .filter(p => ["Dibayar", "Dikemas", "Dikirim"].includes(p.status))
+  const rawAktif = pesanan.filter(p => ["Dibayar", "Dikemas"].includes(p.status));
+  const uniqueAktif = deduplicatePesanan(rawAktif);
+
+  const pesananAktif: RowTindakan[] = uniqueAktif
     .slice(0, 5)
     .map(p => ({
       id: p.id,
@@ -117,6 +153,7 @@ export default function DashboardPage() {
       pembeli: p.pembeli,
       total: rp(p.hargaSatuan * p.jumlah + p.ongkir),
       status: p.status,
+      sumber: p.sumber,
       warna: p.sumber === "Lelang" ? "gold" : "blue",
     }));
 
@@ -124,7 +161,7 @@ export default function DashboardPage() {
   const maksStok = Math.max(1, ...stokRendah.map(s => s.stok));
 
   const tugasMenunggu =
-    pesanan.filter(p => p.status === "Dibayar").length +
+    uniqueAktif.filter(p => p.status === "Dibayar").length +
     klaim.filter(k => k.status === "Pending").length;
 
   const tanggal = new Date().toLocaleDateString("id-ID", {
@@ -141,7 +178,6 @@ export default function DashboardPage() {
       <Topbar
         title={`Selamat pagi, ${namaAdmin} 👋`}
         subtitle={`${tanggal} · ${tugasMenunggu} tugas menunggu tindakan`}
-        action={<ResetDataButton label="Reset Data" />}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -187,47 +223,75 @@ export default function DashboardPage() {
 
       <div className={`mt-4 grid gap-4 ${split}`}>
         <Card>
-          <div className="mb-2 flex items-center justify-between">
-            <h3 className="font-semibold">Pesanan Perlu Tindakan</h3>
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h3 className="font-semibold text-primary-900">Pesanan Perlu Tindakan</h3>
+              {pesananAktif.length > 0 && (
+                <span className="rounded-full bg-secondary-100 px-2 py-0.5 text-xs font-bold text-secondary-900 border border-secondary-200">
+                  {pesananAktif.length} tindakan
+                </span>
+              )}
+            </div>
             <Link
               href="/pesanan"
-              className="text-sm font-medium text-primary-500"
+              className="text-xs font-semibold text-primary-600 hover:text-primary-800"
             >
-              Lihat semua
+              Lihat semua pesanan →
             </Link>
           </div>
-          <DataTable
-            columns={columns}
-            rows={pesananAktif}
-            empty="Tidak ada pesanan yang menunggu tindakan"
-          />
+
+          {pesananAktif.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 mb-2">
+                <CheckCircle2 size={22} />
+              </div>
+              <p className="font-semibold text-sm text-primary-900">Semua Pesanan Terkendali</p>
+              <p className="text-xs text-primary-400 mt-0.5 max-w-sm">
+                Belum ada pesanan baru yang butuh pengemasan atau pengiriman saat ini.
+              </p>
+            </div>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={pesananAktif}
+            />
+          )}
         </Card>
 
         <Card className="flex flex-col">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-semibold">Stok Terendah</h3>
+            <h3 className="font-semibold text-primary-900">Stok Terendah</h3>
             <AlertTriangle size={16} className="text-secondary-500" />
           </div>
-          <ul className="space-y-4">
-            {stokRendah.map(s => {
-              const [b, t] =
-                bar[s.stok === 0 ? "red" : s.stok < 200 ? "gold" : "blue"];
-              return (
-                <li key={s.id}>
-                  <div className="mb-1.5 flex justify-between text-sm">
-                    <span>{s.nama}</span>
-                    <b className={t}>{s.stok} ekor</b>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-primary-50">
-                    <div
-                      className={`h-full origin-left animate-grow-x rounded-full ${b}`}
-                      style={{ width: `${(s.stok / maksStok) * 100}%` }}
-                    />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          {stokRendah.length === 0 ? (
+            <div className="py-8 text-center text-xs text-primary-400">
+              Belum ada data stok ikan terdaftar.
+            </div>
+          ) : (
+            <ul className="space-y-4">
+              {stokRendah.map(s => {
+                const threshold = s.ambangBatas ?? 5;
+                const [b, t] =
+                  bar[s.stok === 0 ? "red" : s.stok <= threshold ? "gold" : "blue"];
+                return (
+                  <li key={s.id}>
+                    <div className="mb-1.5 flex justify-between text-sm">
+                      <span className="font-medium text-primary-900 truncate max-w-[200px]" title={s.nama}>
+                        {s.nama}
+                      </span>
+                      <b className={t}>{s.stok} ekor</b>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-primary-50 overflow-hidden">
+                      <div
+                        className={`h-full origin-left animate-grow-x rounded-full ${b}`}
+                        style={{ width: `${Math.min(100, Math.max(8, (s.stok / maksStok) * 100))}%` }}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <Link href="/stok" className="mt-auto block pt-6">
             <Button variant="outline" className="w-full">
               Kelola Stok

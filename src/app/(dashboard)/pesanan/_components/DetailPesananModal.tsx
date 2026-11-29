@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Check, FileDown, FileText, X } from "lucide-react";
+import { Check, FileDown, FileText, Trash2, X } from "lucide-react";
 import Modal from "@/components/Modal";
 import { Button, Pill } from "@/components/ui";
 import { rp } from "@/lib/format";
@@ -12,18 +12,22 @@ export default function DetailPesananModal({
   data,
   onClose,
   onStatus,
+  onDelete,
 }: {
   data: Pesanan | null;
   onClose: () => void;
-  onStatus: (id: string, s: StatusPesanan, resi?: string) => void;
+  onStatus: (id: string, s: StatusPesanan, resi?: string, kurir?: string) => void;
+  onDelete?: (id: string) => void;
 }) {
   const [resi, setResi] = useState("");
+  const [kurir, setKurir] = useState("JNE YES");
   if (!data) return null;
 
+  const cleanOrderId = data.id.startsWith("#") ? data.id.slice(1) : data.id;
   const sub = data.hargaSatuan * data.jumlah;
-  const total = sub + data.ongkir;
+  const total = data.total ?? (sub + data.ongkir + (data.biayaGaransi ?? 0));
   const go = (s: StatusPesanan) => {
-    onStatus(data.id, s, resi);
+    onStatus(data.id, s, resi, kurir);
     setResi("");
     onClose();
   };
@@ -83,12 +87,25 @@ export default function DetailPesananModal({
         </>
       )}
       {data.status !== "Dibatalkan" && (
-        <a href={`/invoice/${data.id.slice(1)}`} target="_blank" rel="noreferrer">
+        <a href={`/invoice/${cleanOrderId}`} target="_blank" rel="noreferrer">
           <Button variant="outline">
             <FileDown size={16} />
             Invoice
           </Button>
         </a>
+      )}
+      {onDelete && (
+        <Button
+          variant="outline"
+          className="!border-red-200 !text-red-600 hover:!bg-red-50"
+          onClick={() => {
+            onDelete(data.id);
+            onClose();
+          }}
+        >
+          <Trash2 size={16} />
+          Hapus
+        </Button>
       )}
       <Button variant="outline" onClick={onClose}>
         Tutup
@@ -101,6 +118,9 @@ export default function DetailPesananModal({
     [`Subtotal (${data.jumlah} ekor)`, rp(sub)],
     ["Ongkos kirim", data.ongkir ? rp(data.ongkir) : "Gratis"],
   ];
+  if (data.biayaGaransi && data.biayaGaransi > 0) {
+    rows.push(["Garansi & Proteksi Oksigen", rp(data.biayaGaransi)]);
+  }
 
   return (
     <Modal
@@ -153,27 +173,49 @@ export default function DetailPesananModal({
       {data.status === "Dikemas" && (
         <>
           <hr className="-mx-5 border-primary-50" />
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="label !mb-0">Nomor Resi Pengiriman</label>
-              <button
-                type="button"
-                onClick={() =>
-                  setResi(
-                    `JNE-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
-                  )
-                }
-                className="text-xs font-semibold text-primary-600 hover:text-primary-800 underline"
+          <div className="space-y-3">
+            <div>
+              <label className="label">Pilihan Kurir Khusus Ikan</label>
+              <select
+                className="input"
+                value={kurir}
+                onChange={(e) => setKurir(e.target.value)}
               >
-                Buat Resi Otomatis
-              </button>
+                <option value="JNE YES">JNE YES (Yakin Esok Sampai · 1 Hari)</option>
+                <option value="TIKI ONS">TIKI ONS (Over Night Service · 1 Hari)</option>
+                <option value="J&T Express">J&T Express (Reguler · 2-3 Hari)</option>
+                <option value="Kurir Instant / Sameday">Kurir Instant / Sameday (3-6 Jam)</option>
+              </select>
             </div>
-            <input
-              className="input font-mono font-bold"
-              value={resi}
-              onChange={e => setResi(e.target.value)}
-              placeholder="Contoh: JNE-928192-34"
-            />
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="label !mb-0">Nomor Resi Pengiriman</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prefix = kurir.startsWith("TIKI")
+                      ? "TIKI"
+                      : kurir.startsWith("J&T")
+                        ? "JNT"
+                        : kurir.startsWith("Kurir Instant")
+                          ? "INST"
+                          : "JNE";
+                    setResi(
+                      `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
+                    );
+                  }}
+                  className="text-xs font-semibold text-primary-600 hover:text-primary-800 underline"
+                >
+                  Buat Resi Otomatis
+                </button>
+              </div>
+              <input
+                className="input font-mono font-bold"
+                value={resi}
+                onChange={e => setResi(e.target.value)}
+                placeholder="Contoh: JNE-928192-34"
+              />
+            </div>
           </div>
         </>
       )}

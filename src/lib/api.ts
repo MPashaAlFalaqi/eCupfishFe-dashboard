@@ -1,6 +1,6 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
-export type Role = "SUPERADMIN" | "ADMIN" | "BUYER";
+export type Role = "ADMIN" | "BUYER";
 
 export interface SessionUser {
   id: number;
@@ -49,6 +49,13 @@ export const session = {
     Object.values(KEY).forEach((k) => localStorage.removeItem(k));
     localStorage.removeItem("admin_token");
     localStorage.removeItem("admin_data");
+    if (typeof window !== "undefined") {
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith("ecupfish_")) {
+          localStorage.removeItem(k);
+        }
+      });
+    }
   },
 };
 
@@ -133,3 +140,145 @@ export const jsonBody = (nilai: unknown) => JSON.stringify(nilai);
 
 export const fileUrl = (path: string) =>
   path.startsWith("http") ? path : `${BASE}${path}`;
+
+export interface SellerPaymentItem {
+  id: number;
+  orderId: number;
+  midtransOrderId: string;
+  grossAmount: number;
+  paymentType: string | null;
+  transactionStatus: string;
+  status: "PENDING" | "PAID" | "FAILED" | "EXPIRED" | "CANCELLED";
+  snapToken: string | null;
+  redirectUrl: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  order: {
+    id: number;
+    orderCode: string;
+    status: string;
+    grandTotal: number;
+    recipientName: string;
+    recipientPhone: string;
+    shippingAddress: string;
+    buyer: {
+      id: number;
+      name: string;
+      email: string;
+    };
+    items?: Array<{
+      id: number;
+      productName: string;
+      gradeLabel: string;
+      quantity: number;
+      unitPrice: number;
+      product?: {
+        id: number;
+        name: string;
+      };
+    }>;
+  };
+}
+
+export interface SellerPaymentsSummary {
+  totalPaid: number;
+  countPaid: number;
+  countPending: number;
+  countFailedExpired: number;
+}
+
+export async function getSellerPayments(params?: {
+  status?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}) {
+  const query = new URLSearchParams();
+  if (params?.status) query.set("status", params.status);
+  if (params?.from) query.set("from", params.from);
+  if (params?.to) query.set("to", params.to);
+  if (params?.page) query.set("page", String(params.page));
+  if (params?.limit) query.set("limit", String(params.limit));
+
+  const qs = query.toString();
+  return api<{
+    data: SellerPaymentItem[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }>(`/api/seller/payments${qs ? `?${qs}` : ""}`);
+}
+
+export async function getSellerPaymentsSummary() {
+  return api<{ data: SellerPaymentsSummary }>("/api/seller/payments/summary");
+}
+
+export type LoginEvent = "LOGIN_SUCCESS" | "LOGIN_FAILED" | "LOGOUT";
+
+export interface LoginActivityItem {
+  id: number;
+  userId: number | null;
+  emailAttempted: string;
+  role: Role | null;
+  event: LoginEvent;
+  ip: string | null;
+  userAgent: string | null;
+  reason: string | null;
+  createdAt: string;
+  user?: {
+    id: number;
+    name: string;
+    username?: string | null;
+    email: string;
+    role: Role;
+  } | null;
+}
+
+export interface LoginActivitiesSummary {
+  total: number;
+  successCount: number;
+  failedCount: number;
+  logoutCount: number;
+  buyerSuccessCount: number;
+  todayCount: number;
+}
+
+export async function getLoginActivities(params?: {
+  event?: string;
+  role?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}) {
+  const query = new URLSearchParams();
+  if (params?.event) query.set("event", params.event);
+  if (params?.role) query.set("role", params.role);
+  if (params?.q) query.set("q", params.q);
+  if (params?.from) query.set("from", params.from);
+  if (params?.to) query.set("to", params.to);
+  if (params?.page) query.set("page", String(params.page));
+  if (params?.limit) query.set("limit", String(params.limit));
+
+  const qs = query.toString();
+  return api<{
+    data: LoginActivityItem[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }>(`/api/admin/login-activities${qs ? `?${qs}` : ""}`);
+}
+
+export async function getLoginActivitiesSummary(params?: {
+  from?: string;
+  to?: string;
+  role?: string;
+}) {
+  const query = new URLSearchParams();
+  if (params?.from) query.set("from", params.from);
+  if (params?.to) query.set("to", params.to);
+  if (params?.role) query.set("role", params.role);
+
+  const qs = query.toString();
+  return api<{ data: LoginActivitiesSummary }>(
+    `/api/admin/login-activities/summary${qs ? `?${qs}` : ""}`
+  );
+}

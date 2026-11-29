@@ -22,14 +22,27 @@ const tone = { Pending: "gold", Disetujui: "green", Ditolak: "gray" } as const;
 export default function KlaimDetailView({ klaim }: { klaim: Klaim }) {
   const toast = useToast();
   const { klaim: klaimState, updateKlaim } = useDashboardData();
-  const terkini = klaimState.find(k => k.id === klaim.id) ?? klaim;
+  const fromCtx = klaimState.find(k => k.id === klaim.id);
+  const terkini = fromCtx
+    ? {
+        ...klaim,
+        ...fromCtx,
+        videoUrl: klaim.videoUrl || fromCtx.videoUrl,
+        alasan: klaim.alasan || fromCtx.alasan,
+        nilai: klaim.nilai || fromCtx.nilai,
+      }
+    : klaim;
   const [status, setStatus] = useState<StatusKlaim>(terkini.status);
   const [ringkasan, setRingkasan] = useState("");
 
-  const decide = (s: "Disetujui" | "Ditolak", r: string) => {
+  const decide = (
+    s: "Disetujui" | "Ditolak",
+    r: string,
+    payload?: { resolutionType?: string; approvedAmount?: number; sellerNote?: string }
+  ) => {
     setStatus(s);
     setRingkasan(r);
-    updateKlaim(terkini.id, s);
+    updateKlaim(terkini.id, s, payload);
     toast(
       s === "Disetujui"
         ? "Klaim disetujui & status pembayaran pesanan otomatis diperbarui!"
@@ -62,18 +75,7 @@ export default function KlaimDetailView({ klaim }: { klaim: Klaim }) {
       />
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
         <div className="space-y-4">
-          <VideoUnboxing />
-          <Card>
-            <h3 className="mb-3 font-semibold">Foto Bukti Tambahan</h3>
-            <div className="grid grid-cols-3 gap-3">
-              {[0, 1, 2].map(i => (
-                <div
-                  key={i}
-                  className="h-24 rounded-lg bg-gradient-to-b from-primary-200 to-primary-500"
-                />
-              ))}
-            </div>
-          </Card>
+          <VideoUnboxing src={terkini.videoUrl} />
         </div>
         <div className="space-y-4">
           <Card>

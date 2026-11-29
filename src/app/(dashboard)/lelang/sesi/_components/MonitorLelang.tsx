@@ -10,6 +10,9 @@ import {
   Gavel,
   CheckCircle2,
   Check,
+  Video,
+  Eye,
+  Film,
 } from "lucide-react";
 import clsx from "clsx";
 import Topbar from "@/components/Topbar";
@@ -19,6 +22,9 @@ import { Button, Card, Pill } from "@/components/ui";
 import { bidTertinggi, hms, rp } from "@/lib/format";
 import type { SesiLelang, StatusSesi } from "@/lib/types";
 import { useDashboardData } from "@/components/DashboardDataProvider";
+import { api, jsonBody } from "@/lib/api";
+import { getPusher } from "@/lib/pusher";
+import { getSocket } from "@/lib/socket";
 import { tone } from "./SesiView";
 
 type Aksi = "batal" | "akhiri" | "tawar" | "batalpesanan";
@@ -54,6 +60,75 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
     setBayar(currentSesi.bayar);
   }, [currentSesi.status, currentSesi.bayar]);
 
+  // Realtime Bidding & Status Sync (Pusher Channels & Socket.io)
+  useEffect(() => {
+    if (!currentSesi.id) return;
+    const channelName = `auction-${currentSesi.id}`;
+
+    const pusher = getPusher();
+    let pusherChannel: any = null;
+    if (pusher) {
+      pusherChannel = pusher.subscribe(channelName);
+      pusherChannel.bind("auction:bid", (data: any) => {
+        if (data?.bid) {
+          const bidderName = data.bid.bidder?.name || "Penawar";
+          const amount = data.currentPrice || data.bid.amount;
+          addBid(currentSesi.id, {
+            nama: bidderName,
+            jumlah: amount,
+            waktu: "Baru saja",
+          });
+          toast(`Tawaran masuk: ${bidderName} menawar Rp ${amount.toLocaleString("id-ID")}`);
+        }
+        if (data?.endsAt) {
+          const s = Math.max(0, Math.round((new Date(data.endsAt).getTime() - Date.now()) / 1000));
+          setSisa(s);
+        }
+      });
+
+      pusherChannel.bind("auction:ended", (data: any) => {
+        setStatus("Selesai");
+        selesaikanSesi(currentSesi.id);
+        setBayar("Menunggu Bayar");
+        setBayarSisa(BATAS_BAYAR);
+        const winName = data?.winner?.name || "Pemenang";
+        const finalP = data?.finalPrice ? `Rp ${data.finalPrice.toLocaleString("id-ID")}` : "";
+        toast(`Lelang telah selesai! Pemenang: ${winName} ${finalP}`);
+      });
+    }
+
+    const sock = getSocket();
+    sock.emit("auction:join", currentSesi.id);
+    const onSocketBid = (data: any) => {
+      if (String(data?.auctionId) === String(currentSesi.id) && data?.bid) {
+        const bidderName = data.bid.bidder?.name || "Penawar";
+        const amount = data.currentPrice || data.bid.amount;
+        addBid(currentSesi.id, {
+          nama: bidderName,
+          jumlah: amount,
+          waktu: "Baru saja",
+        });
+      }
+    };
+    const onSocketEnded = (data: any) => {
+      if (String(data?.auctionId) === String(currentSesi.id)) {
+        setStatus("Selesai");
+        selesaikanSesi(currentSesi.id);
+      }
+    };
+    sock.on("auction:bid", onSocketBid);
+    sock.on("auction:ended", onSocketEnded);
+
+    return () => {
+      if (pusher && pusherChannel) {
+        pusherChannel.unbind_all();
+        pusher.unsubscribe(channelName);
+      }
+      sock.off("auction:bid", onSocketBid);
+      sock.off("auction:ended", onSocketEnded);
+    };
+  }, [currentSesi.id]);
+
   const live = status === "Live";
   const winner = currentSesi.bids[win],
     next = currentSesi.bids[win + 1];
@@ -66,14 +141,57 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
       (winner ? p.pembeli === winner.nama : true)
   );
 
-  const tutup = () => {
+  const tutup = async () => {
     setStatus("Selesai");
     selesaikanSesi(currentSesi.id);
     if (currentSesi.bids.length) {
       setBayar("Menunggu Bayar");
       setBayarSisa(BATAS_BAYAR);
     }
+    if (/^\d+$/.test(currentSesi.id)) {
+      try {
+        await api(`/api/seller/auctions/${currentSesi.id}/end`, {
+          method: "PATCH",
+        });
+        toast("Sesi lelang berhasil diselesaikan di sistem & database!");
+      } catch (err: any) {
+        console.error("Gagal mengakhiri lelang di backend:", err);
+      }
+    }
   };
+
+  // Otomatis sinkronkan ke database jika status lokal sudah Selesai namun backend belum selesai
+  useEffect(() => {
+    if (
+      /^\d+$/.test(currentSesi.id) &&
+      currentSesi.status === "Selesai" &&
+      initialSesi.status === "Live"
+    ) {
+      const sinkronKeServer = async () => {
+        try {
+          if (currentSesi.bids.length > 0 && initialSesi.bids.length === 0) {
+            // Urutkan dari tawaran terawal hingga tertinggi agar valid
+            const bidsSorted = [...currentSesi.bids].sort(
+              (a, b) => a.jumlah - b.jumlah
+            );
+            for (const b of bidsSorted) {
+              await api(`/api/auctions/${currentSesi.id}/bids`, {
+                method: "POST",
+                body: jsonBody({ amount: b.jumlah, bidderName: b.nama }),
+              }).catch(() => {});
+            }
+          }
+          await api(`/api/seller/auctions/${currentSesi.id}/end`, {
+            method: "PATCH",
+          });
+          toast("Status lelang telah tersinkron dengan database!");
+        } catch (e) {
+          console.error("Gagal auto-sinkron ke server:", e);
+        }
+      };
+      sinkronKeServer();
+    }
+  }, [currentSesi.id, currentSesi.status, initialSesi.status]);
 
   useEffect(() => {
     if (!live) return;
@@ -98,7 +216,7 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
   const highestBid = bidTertinggi(currentSesi);
   const minNextBid = highestBid + currentSesi.kelipatan;
 
-  const handleKirimBid = (nominal?: number) => {
+  const handleKirimBid = async (nominal?: number) => {
     const val = nominal ?? (Number(customNominal) || minNextBid);
     if (val <= highestBid) {
       toast(`Tawaran harus lebih tinggi dari ${rp(highestBid)}!`);
@@ -111,7 +229,21 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
       waktu: "Baru saja",
     });
     setCustomNominal("");
-    toast(`Tawaran ${rp(val)} berhasil dikirimkan secara realtime!`);
+
+    if (/^\d+$/.test(currentSesi.id)) {
+      api(`/api/auctions/${currentSesi.id}/bids`, {
+        method: "POST",
+        body: jsonBody({ amount: val, bidderName: nama }),
+      })
+        .then(() => {
+          toast(`Tawaran ${rp(val)} dari ${nama} tersimpan di database!`);
+        })
+        .catch((err: any) => {
+          toast(err?.message || "Gagal mengirim bid ke server");
+        });
+    } else {
+      toast(`Tawaran ${rp(val)} berhasil dikirimkan secara realtime!`);
+    }
   };
 
   const cfg: Record<
@@ -147,6 +279,13 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
   const jalankan = () => {
     if (aksi === "batal") {
       setStatus("Dibatalkan");
+      if (/^\d+$/.test(currentSesi.id)) {
+        api(`/api/seller/auctions/${currentSesi.id}/cancel`, {
+          method: "PATCH",
+        }).catch((err: any) => {
+          toast(err?.message || "Gagal membatalkan lelang di server");
+        });
+      }
       updateSesi(currentSesi.id, { status: "Dibatalkan" });
       toast("Sesi lelang dibatalkan");
     }
@@ -190,17 +329,74 @@ export default function MonitorLelang({ sesi: initialSesi }: { sesi: SesiLelang 
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
         <div className="space-y-4">
           <Card>
-            <div className="flex h-40 items-end justify-between rounded-xl bg-gradient-to-br from-primary-600 to-primary-950 p-4 shadow-inner">
-              <div>
-                <p className="font-bold text-lg text-white">
-                  {currentSesi.produk} · Grade {currentSesi.grade}
-                </p>
-                <p className="text-xs text-primary-200 mt-0.5 font-mono">
-                  ID Sesi: {currentSesi.id}
-                </p>
+            {/* Live Video Showcase Player */}
+            {currentSesi.videoUrl ? (
+              <div className="relative mb-4 h-64 sm:h-72 w-full overflow-hidden rounded-xl bg-black shadow-inner">
+                <video
+                  src={currentSesi.videoUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  controls
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-red-600/90 backdrop-blur-sm px-2.5 py-1 text-xs font-bold text-white shadow pointer-events-none">
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                  LIVE STREAMING LELANG
+                </div>
+                <div className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-sm px-2.5 py-1 text-xs text-white pointer-events-none">
+                  <Eye size={13} />
+                  <span>1.2K Menonton</span>
+                </div>
+                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between rounded-lg bg-black/60 backdrop-blur-sm px-3 py-1.5 text-white pointer-events-none">
+                  <div>
+                    <p className="font-bold text-sm">
+                      {currentSesi.produk} · Grade {currentSesi.grade}
+                    </p>
+                    <p className="text-[11px] text-primary-200 font-mono">
+                      ID Sesi: {currentSesi.id}
+                    </p>
+                  </div>
+                  <Pill tone={tone[status]}>{status}</Pill>
+                </div>
               </div>
-              <Pill tone={tone[status]}>{status}</Pill>
-            </div>
+            ) : currentSesi.fotoUrl ? (
+              <div className="relative mb-4 h-52 sm:h-60 w-full overflow-hidden rounded-xl bg-primary-950 shadow-inner">
+                <img
+                  src={currentSesi.fotoUrl}
+                  alt={currentSesi.produk}
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-red-600/90 backdrop-blur-sm px-2.5 py-1 text-xs font-bold text-white shadow">
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                  LIVE LELANG
+                </div>
+                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between rounded-lg bg-black/60 backdrop-blur-sm px-3 py-1.5 text-white">
+                  <div>
+                    <p className="font-bold text-sm">
+                      {currentSesi.produk} · Grade {currentSesi.grade}
+                    </p>
+                    <p className="text-[11px] text-primary-200 font-mono">
+                      ID Sesi: {currentSesi.id}
+                    </p>
+                  </div>
+                  <Pill tone={tone[status]}>{status}</Pill>
+                </div>
+              </div>
+            ) : (
+              <div className="flex h-40 items-end justify-between rounded-xl bg-gradient-to-br from-primary-600 to-primary-950 p-4 shadow-inner mb-4">
+                <div>
+                  <p className="font-bold text-lg text-white">
+                    {currentSesi.produk} · Grade {currentSesi.grade}
+                  </p>
+                  <p className="text-xs text-primary-200 mt-0.5 font-mono">
+                    ID Sesi: {currentSesi.id}
+                  </p>
+                </div>
+                <Pill tone={tone[status]}>{status}</Pill>
+              </div>
+            )}
 
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               <div>

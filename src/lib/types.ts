@@ -16,18 +16,52 @@ export interface Ikan {
   kunciAmbang?: boolean;
   status: StatusStok;
   kesehatan: string;
+  fotoUrl?: string;
+  videoUrl?: string;
+  categoryId?: number;
 }
 export type StatusKirim = "Diproses" | "Dalam Pengiriman" | "Diterima" | "Terlambat";
-export interface Pengiriman { id: string; pembeli: string; ikan: string; kurir: string; resi: string; grade: string; tanggalKirim: string; alamat: string; telp: string; berat: number; status: StatusKirim; }
+export interface Pengiriman { id: string; pembeli: string; ikan: string; kurir: string; resi: string; grade: string; tanggalKirim: string; alamat: string; telp: string; berat: number; status: StatusKirim; fotoUrl?: string; }
 export type StatusKlaim = "Pending" | "Disetujui" | "Ditolak";
-export interface Klaim { id: string; pembeli: string; ikan: string; tanggal: string; alasan: string; status: StatusKlaim; pesanan: string; bermasalah: number; total: number; nilai: number; batas?: string }
+export interface Klaim {
+  id: string;
+  pembeli: string;
+  ikan: string;
+  tanggal: string;
+  alasan: string;
+  status: StatusKlaim;
+  pesanan: string;
+  bermasalah: number;
+  total: number;
+  nilai: number;
+  batas?: string;
+  videoUrl?: string;
+  sellerNote?: string;
+  resolutionType?: string;
+  approvedAmount?: number;
+}
 
 export type StatusPesanan = "Menunggu Bayar" | "Dibayar" | "Dikemas" | "Dikirim" | "Selesai" | "Dibatalkan";
-export interface Pesanan { id: string; pembeli: string; alamat: string; ikan: string; jumlah: number; hargaSatuan: number; ongkir: number; sumber: "Beli langsung" | "Lelang"; metode: string; tanggal: string; status: StatusPesanan; }
+export interface Pesanan {
+  id: string;
+  pembeli: string;
+  alamat: string;
+  ikan: string;
+  jumlah: number;
+  hargaSatuan: number;
+  ongkir: number;
+  biayaGaransi?: number;
+  total?: number;
+  sumber: "Beli langsung" | "Lelang";
+  metode: string;
+  tanggal: string;
+  status: StatusPesanan;
+  createdAt?: string;
+}
 
 export type StatusSesi = "Live" | "Terjadwal" | "Draft" | "Selesai" | "Dibatalkan";
 export interface Bid { nama: string; jumlah: number; waktu: string }
-export interface SesiLelang { id: string; produk: string; grade: string; hargaAwal: number; kelipatan: number; status: StatusSesi; sisaDetik: number; jadwal: string; bids: Bid[]; pemenang?: string; bayar?: "Menunggu Bayar" | "Dibayar" | "Gagal Bayar" }
+export interface SesiLelang { id: string; produk: string; grade: string; hargaAwal: number; kelipatan: number; status: StatusSesi; sisaDetik: number; jadwal: string; bids: Bid[]; pemenang?: string; bayar?: "Menunggu Bayar" | "Dibayar" | "Gagal Bayar"; fotoUrl?: string; videoUrl?: string; }
 export interface Pesan { dari: "pembeli" | "penjual"; teks: string; waktu: string }
 export interface Percakapan { id: string; nama: string; produk: string; harga: string; belumDibaca: number; terakhir: string; pesan: Pesan[] }
 export interface Pembayaran { id: string; tanggal: string; pesanan: string; pembeli: string; metode: string; kotor: number; komisi: number; gateway: number; status: "Dalam Proses" | "Diteruskan" | "Dikembalikan"; estimasi: string }

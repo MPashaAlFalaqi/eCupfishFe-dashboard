@@ -6,10 +6,10 @@ import clsx from "clsx";
 
 const LABEL: Record<string, string> = {
   dashboard: "Dashboard", stok: "Manajemen Stok", baru: "Tambah Ikan", edit: "Edit Ikan", lelang: "Lelang", sesi: "Sesi Lelang",
-  pesanan: "Semua Pesanan", pengiriman: "Pengiriman", chat: "Chat", klaim: "Klaim Pembeli", ulasan: "Ulasan",
-  laporan: "Laporan Keuangan", pembayaran: "Pembayaran Masuk", notifikasi: "Notifikasi", pengaturan: "Pengaturan",
+  pesanan: "Semua Pesanan", pengiriman: "Pengiriman", chat: "Chat", klaim: "Klaim Pembeli",
+  laporan: "Laporan Keuangan", pembayaran: "Pembayaran Masuk", "aktivitas-login": "Aktivitas Login Pembeli", notifikasi: "Notifikasi", pengaturan: "Pengaturan",
 };
-const BISA_DIKLIK = new Set(["/dashboard", "/stok", "/lelang", "/lelang/sesi", "/pesanan", "/pengiriman", "/chat", "/klaim", "/ulasan", "/laporan", "/pembayaran", "/notifikasi", "/pengaturan"]);
+const BISA_DIKLIK = new Set(["/dashboard", "/stok", "/lelang", "/lelang/sesi", "/pesanan", "/pengiriman", "/chat", "/klaim", "/laporan", "/pembayaran", "/aktivitas-login", "/notifikasi", "/pengaturan"]);
 interface Crumb { label: string; href?: string }
 
 export function buatCrumb(path: string): Crumb[] {

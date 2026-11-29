@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, SquarePen, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import Topbar from "@/components/Topbar";
@@ -10,8 +10,8 @@ import FilterBar from "@/components/FilterBar";
 import DataTable, { type Column } from "@/components/DataTable";
 import { Button, Card } from "@/components/ui";
 import { useDashboardData } from "@/components/DashboardDataProvider";
-import ResetDataButton from "@/components/ResetDataButton";
 import type { Grade, Ikan } from "@/lib/types";
+import { api } from "@/lib/api";
 import KetersediaanModal from "./KetersediaanModal";
 
 const gradeStyle: Record<Grade, string> = {
@@ -22,14 +22,44 @@ const gradeStyle: Record<Grade, string> = {
 };
 
 export default function StokTable({ data }: { data?: Ikan[] }) {
-  const { ikan: items, deleteIkan, resetSemuaData } = useDashboardData();
+  const { deleteIkan } = useDashboardData();
+  const [localItems, setLocalItems] = useState<Ikan[]>(data ?? []);
+  const [deleting, setDeleting] = useState(false);
   const toast = useToast();
+
+  useEffect(() => {
+    if (data) {
+      setLocalItems(data);
+    }
+  }, [data]);
+
+  const items = localItems;
   const [q, setQ] = useState("");
   const [jenis, setJenis] = useState("");
   const [grade, setGrade] = useState("");
   const [status, setStatus] = useState("");
   const [selected, setSelected] = useState<Ikan | null>(null);
   const [toDelete, setToDelete] = useState<Ikan | null>(null);
+
+  const handleDelete = async () => {
+    if (!toDelete) return;
+    setDeleting(true);
+    try {
+      if (/^\d+$/.test(toDelete.id)) {
+        await api(`/api/seller/products/${toDelete.id}`, {
+          method: "DELETE",
+        });
+      }
+      deleteIkan(toDelete.id);
+      setLocalItems((prev) => prev.filter((i) => i.id !== toDelete.id));
+      toast("Data ikan berhasil dihapus dari database");
+    } catch (err: any) {
+      toast(err?.message || "Gagal menghapus data ikan");
+    } finally {
+      setDeleting(false);
+      setToDelete(null);
+    }
+  };
 
   const total = items.reduce((n, i) => n + i.stok, 0);
   const jenisList = useMemo(
@@ -49,7 +79,21 @@ export default function StokTable({ data }: { data?: Ikan[] }) {
   const columns: Column<Ikan>[] = [
     {
       header: "Foto",
-      cell: () => <div className="h-10 w-10 rounded-lg bg-primary-200" />,
+      cell: i => (
+        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-primary-100 bg-primary-100/70 shadow-sm flex items-center justify-center">
+          {i.fotoUrl ? (
+            <img
+              src={i.fotoUrl}
+              alt={i.nama}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span className="text-[10px] font-bold text-primary-400">
+              {i.grade}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       header: "Jenis Ikan",
@@ -133,15 +177,12 @@ export default function StokTable({ data }: { data?: Ikan[] }) {
         title="Manajemen Stok Cupang"
         subtitle={`${items.length} varian cupang · ${total.toLocaleString("id-ID")} ekor total stok aktif`}
         action={
-          <div className="flex flex-wrap items-center gap-2">
-            <ResetDataButton label="Reset Data" />
-            <Link href="/stok/baru">
-              <Button>
-                <Plus size={16} />
-                Tambah Ikan Baru
-              </Button>
-            </Link>
-          </div>
+          <Link href="/stok/baru">
+            <Button>
+              <Plus size={16} />
+              Tambah Ikan Baru
+            </Button>
+          </Link>
         }
       />
       <FilterBar
@@ -188,13 +229,10 @@ export default function StokTable({ data }: { data?: Ikan[] }) {
             </Button>
             <Button
               className="!bg-red-500 hover:!bg-red-600"
-              onClick={() => {
-                if (toDelete) deleteIkan(toDelete.id);
-                setToDelete(null);
-                toast("Data ikan dihapus");
-              }}
+              disabled={deleting}
+              onClick={handleDelete}
             >
-              Hapus
+              {deleting ? "Menghapus..." : "Hapus"}
             </Button>
           </>
         }

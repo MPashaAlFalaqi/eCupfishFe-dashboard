@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { Eye, EyeOff, LogIn, UserPlus } from "lucide-react";
+import { Eye, EyeOff, LogIn } from "lucide-react";
 import AuthPanel from "@/components/AuthPanel";
 import MobileBrand from "@/components/MobileBrand";
 import { Button } from "@/components/ui";
@@ -30,59 +30,25 @@ export default function LoginPage() {
         user: SessionUser & { sellerProfile?: { businessName?: string } };
       }>("/api/auth/login", {
         method: "POST",
-        body: jsonBody({ email: email.trim(), password }),
+        body: jsonBody({
+          email: email.trim(),
+          password,
+          portal: "DASHBOARD",
+        }),
       });
 
-      if (data.user.role === "BUYER") {
-        setError(
-          "Akun pembeli tidak dapat masuk ke dashboard web. Silakan gunakan aplikasi mobile eCupFish."
-        );
+      if (data.user.role !== "ADMIN") {
+        setError("Akun ini tidak memiliki akses dashboard");
         return;
       }
 
       session.save(data);
-      router.replace(
-        data.user.role === "SUPERADMIN" ? "/superadmin/dashboard" : "/dashboard"
-      );
+      router.replace("/dashboard");
     } catch (err) {
-      // Jika server backend offline dan ada akun terdaftar lokal
-      const registeredUsersRaw = localStorage.getItem("registered_users");
-      const registeredUsers = registeredUsersRaw ? JSON.parse(registeredUsersRaw) : [];
-      const matched = registeredUsers.find(
-        (u: any) =>
-          u.email.toLowerCase() === email.trim().toLowerCase() &&
-          u.password === password
-      );
-
-      if (matched) {
-        if (matched.role === "BUYER") {
-          setError(
-            "Akun ini terdaftar sebagai akun Pembeli. Dashboard Web hanya untuk Pembudidaya / Penjual. Silakan masuk melalui aplikasi mobile eCupFish."
-          );
-          return;
-        }
-
-        const localSession = {
-          token: "local_token_" + Date.now(),
-          refreshToken: "local_refresh_" + Date.now(),
-          user: {
-            id: matched.id || 99,
-            name: matched.name,
-            email: matched.email,
-            role: "ADMIN" as const,
-            phoneNumber: matched.phoneNumber,
-            sellerProfile: { businessName: matched.businessName || `${matched.name} Farm` },
-          },
-        };
-        session.save(localSession);
-        router.replace("/dashboard");
-        return;
-      }
-
       setError(
-        err instanceof ApiError && err.status !== 0
+        err instanceof ApiError
           ? err.message
-          : "Email/username atau kata sandi tidak cocok. Silakan daftar akun baru jika belum terdaftar."
+          : "Tidak dapat terhubung ke server. Periksa koneksi Anda."
       );
     } finally {
       setLoading(false);
@@ -142,7 +108,7 @@ export default function LoginPage() {
               Masuk ke Akun
             </h1>
             <p className="mt-1 text-sm text-primary-500">
-              Kelola penjualan ikan dan lelang tambak Anda
+              Khusus akun Admin Pembudidaya / Pemilik Toko
             </p>
           </div>
 
@@ -217,26 +183,6 @@ export default function LoginPage() {
               {loading ? "Memproses Masuk..." : "Masuk ke Dashboard"}
             </Button>
           </form>
-
-          <div className="my-5 flex items-center gap-3 text-xs text-primary-400">
-            <span className="h-px flex-1 bg-primary-100" />
-            <span>atau</span>
-            <span className="h-px flex-1 bg-primary-100" />
-          </div>
-
-          {/* Navigasi Daftar Akun Baru */}
-          <div className="rounded-xl border border-primary-100 bg-primary-50/40 p-4 text-center">
-            <p className="text-xs text-primary-600">
-              Belum memiliki akun pembudidaya?
-            </p>
-            <Link
-              href="/register"
-              className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-primary-600 hover:text-primary-800 hover:underline"
-            >
-              <UserPlus size={14} />
-              Daftar Akun Pembudidaya Baru
-            </Link>
-          </div>
         </div>
       </section>
     </div>

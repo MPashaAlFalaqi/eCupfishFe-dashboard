@@ -20,7 +20,7 @@ import {
   ClipboardList,
   MessageCircle,
   Landmark,
-  Star,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -34,6 +34,7 @@ const menu = [
   { href: "/klaim", label: "Klaim Pembeli", icon: ShieldAlert },
   { href: "/laporan", label: "Laporan Keuangan", icon: Wallet },
   { href: "/pembayaran", label: "Pembayaran Masuk", icon: Landmark },
+  { href: "/aktivitas-login", label: "Aktivitas Login", icon: ShieldCheck },
 ];
 
 const spring = { type: "spring" as const, stiffness: 420, damping: 34 };

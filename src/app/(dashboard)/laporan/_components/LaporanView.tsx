@@ -1,31 +1,72 @@
 "use client";
-import { useMemo, useState } from "react";
-import { ArrowDownRight, ShoppingBag, TrendingUp, Wallet } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowDownRight, RefreshCw, ShoppingBag, TrendingUp, Wallet } from "lucide-react";
 import Topbar from "@/components/Topbar";
 import StatCard from "@/components/StatCard";
 import FilterBar, { usePeriode } from "@/components/FilterBar";
 import DataTable, { type Column } from "@/components/DataTable";
-import { Card } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { rp } from "@/lib/format";
 import { rpRingkas, type Trx } from "@/lib/laporan";
 import {
   BULAN,
   PERIODE_OPSI,
-  REFERENSI,
-  ekstrakTanggal,
   fmtTanggal,
   isoTanggal,
   rentang,
 } from "@/lib/periode";
-import { useDashboardData } from "@/components/DashboardDataProvider";
+import { api, ApiError } from "@/lib/api";
 import ExportMenu from "./ExportMenu";
-import ResetDataButton from "@/components/ResetDataButton";
+
+interface ApiReportOrder {
+  id: number;
+  orderCode: string;
+  source: "DIRECT" | "AUCTION";
+  subtotal: number;
+  grandTotal: number;
+  createdAt: string;
+  items?: { productName: string; quantity: number; subtotal: number }[];
+  payout?: {
+    grossAmount: number;
+    platformFee: number;
+    gatewayFee: number;
+    netAmount: number;
+  } | null;
+}
+
+interface ApiApprovedClaim {
+  id: number;
+  claimCode: string;
+  approvedAmount?: number | null;
+  claimValue: number;
+  resolutionType?: string | null;
+  createdAt: string;
+}
+
+interface ReportResponse {
+  data: {
+    grossRevenue: number;
+    netRevenue: number;
+    platformFees: number;
+    gatewayFees: number;
+    refundExpenses: number;
+    totalExpenses: number;
+    totalOrders: number;
+    totalFishSold: number;
+    orders: ApiReportOrder[];
+    approvedClaims?: ApiApprovedClaim[];
+  };
+}
 
 const DAY = 86400000;
 const tambah = (d: Date, n: number) =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const startOfDay = (d: Date) =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+const endOfDay = (d: Date) =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
 const jumlah = (a: Trx[], j: Trx["jenis"]) =>
-  a.filter(t => t.jenis === j).reduce((n, t) => n + t.jumlah, 0);
+  a.filter((t) => t.jenis === j).reduce((n, t) => n + t.jumlah, 0);
 const persen = (a: number, b: number) =>
   b > 0
     ? `${a >= b ? "+" : "-"}${((Math.abs(a - b) / b) * 100)
@@ -35,36 +76,38 @@ const persen = (a: number, b: number) =>
 const pendek = (d: Date) => `${d.getDate()} ${BULAN[d.getMonth()]}`;
 
 function buatBucket(mulai: Date, akhir: Date) {
-  const hari = Math.round((+akhir - +mulai) / DAY) + 1;
+  const s = startOfDay(mulai);
+  const eEnd = endOfDay(akhir);
+  const hari = Math.round((+startOfDay(akhir) - +s) / DAY) + 1;
   const mode = hari <= 14 ? "Harian" : hari <= 62 ? "Mingguan" : "Bulanan";
   const out: { label: string; dari: Date; sampai: Date }[] = [];
   if (mode === "Harian") {
-    for (let d = mulai; d <= akhir; d = tambah(d, 1)) {
-      out.push({ label: pendek(d), dari: d, sampai: d });
+    for (let d = s; d <= eEnd; d = tambah(d, 1)) {
+      out.push({ label: pendek(d), dari: startOfDay(d), sampai: endOfDay(d) });
     }
   } else if (mode === "Mingguan") {
-    for (let d = mulai; d <= akhir; d = tambah(d, 7)) {
+    for (let d = s; d <= eEnd; d = tambah(d, 7)) {
       const e = tambah(d, 6) > akhir ? akhir : tambah(d, 6);
       out.push({
         label:
           d.getMonth() === e.getMonth()
             ? `${d.getDate()}–${pendek(e)}`
             : `${pendek(d)}–${pendek(e)}`,
-        dari: d,
-        sampai: e,
+        dari: startOfDay(d),
+        sampai: endOfDay(e),
       });
     }
   } else {
     for (
-      let d = new Date(mulai.getFullYear(), mulai.getMonth(), 1);
-      d <= akhir;
+      let d = new Date(s.getFullYear(), s.getMonth(), 1);
+      d <= eEnd;
       d = new Date(d.getFullYear(), d.getMonth() + 1, 1)
     ) {
       const akhirBulan = new Date(d.getFullYear(), d.getMonth() + 1, 0);
       out.push({
         label: `${BULAN[d.getMonth()]} ${d.getFullYear()}`,
-        dari: d < mulai ? mulai : d,
-        sampai: akhirBulan > akhir ? akhir : akhirBulan,
+        dari: startOfDay(d < s ? s : d),
+        sampai: endOfDay(akhirBulan > akhir ? akhir : akhirBulan),
       });
     }
   }
@@ -78,7 +121,7 @@ function Rincian({
   judul: string;
   items: [string, number][];
 }) {
-  const max = Math.max(1, ...items.map(i => i[1]));
+  const max = Math.max(1, ...items.map((i) => i[1]));
   return (
     <Card>
       <h3 className="mb-3 font-semibold">{judul}</h3>
@@ -106,89 +149,109 @@ function Rincian({
   );
 }
 
-type Pengeluaran = {
-  tanggal: string;
-  kategori: string;
-  jumlah: number;
-};
-
-const PENGELUARAN_KOSONG: Pengeluaran[] = [];
-
 export default function LaporanView() {
-  const dashboard = useDashboardData();
-  const { pesanan, pembayaran } = dashboard;
-  const pengeluaran: Pengeluaran[] =
-    "pengeluaran" in dashboard
-      ? (dashboard.pengeluaran as Pengeluaran[])
-      : PENGELUARAN_KOSONG;
+  const [report, setReport] = useState<ReportResponse["data"] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const periode = usePeriode("");
-  const [jenis, setJenis] = useState("");
   const [sumber, setSumber] = useState("");
   const [produk, setProduk] = useState("");
 
-  // Gabungkan data pendapatan (dari pembayaran + pesanan) dan pengeluaran operasional
+  const loadReport = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api<ReportResponse>("/api/seller/reports");
+      setReport(res.data);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memuat laporan keuangan."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadReport();
+  }, [loadReport]);
+
   const transaksiSinkron = useMemo<Trx[]>(() => {
-    const masuk: Trx[] = pembayaran
-      .filter(b => b.status !== "Dikembalikan")
-      .map(b => {
-        const ord = pesanan.find(p => p.id === b.pesanan);
-        const tgl = ekstrakTanggal(b.tanggal) ?? REFERENSI;
-        return {
-          tanggal: tgl,
-          jenis: "Pendapatan",
-          kategori: "Penjualan",
-          produk: ord?.ikan ?? "Penjualan Ikan",
-          sumber: ord?.sumber ?? "Beli langsung",
-          jumlah: b.kotor - b.komisi - b.gateway,
-        };
+    if (!report) return [];
+    const list: Trx[] = [];
+
+    for (const o of report.orders ?? []) {
+      const tgl = new Date(o.createdAt);
+      if (Number.isNaN(tgl.getTime())) continue;
+      const firstProd = o.items?.[0]?.productName ?? "Penjualan Ikan";
+      const srcLabel = o.source === "AUCTION" ? "Lelang" : "Beli langsung";
+
+      list.push({
+        tanggal: tgl,
+        jenis: "Pendapatan",
+        kategori: "Penjualan",
+        produk: firstProd,
+        sumber: srcLabel,
+        jumlah: o.subtotal,
       });
+    }
 
-    const keluar: Trx[] = pengeluaran.map((e: { tanggal: string; kategori: any; jumlah: any; }) => ({
-      tanggal: ekstrakTanggal(e.tanggal) ?? REFERENSI,
-      jenis: "Pengeluaran",
-      kategori: e.kategori,
-      produk: "",
-      sumber: "",
-      jumlah: e.jumlah,
-    }));
+    for (const c of report.approvedClaims ?? []) {
+      const tgl = new Date(c.createdAt);
+      if (Number.isNaN(tgl.getTime())) continue;
+      const nominal = c.approvedAmount ?? c.claimValue ?? 0;
+      if (nominal > 0) {
+        list.push({
+          tanggal: tgl,
+          jenis: "Pengeluaran",
+          kategori: "Refund Klaim Garansi",
+          produk: "",
+          sumber: "",
+          jumlah: nominal,
+        });
+      }
+    }
 
-    return [...masuk, ...keluar];
-  }, [pembayaran, pesanan, pengeluaran]);
+    return list;
+  }, [report]);
 
   const produkOpsi = useMemo(
     () =>
       Array.from(
         new Set(
           transaksiSinkron
-            .filter(t => t.jenis === "Pendapatan" && t.produk)
-            .map(t => t.produk)
+            .filter((t) => t.jenis === "Pendapatan" && t.produk)
+            .map((t) => t.produk)
         )
       ),
     [transaksiSinkron]
   );
 
   const tanggalAwalData = useMemo(() => {
-    if (transaksiSinkron.length === 0) return REFERENSI;
-    return transaksiSinkron.reduce(
-      (min, t) => (t.tanggal < min ? t.tanggal : min),
-      transaksiSinkron[0].tanggal
+    if (transaksiSinkron.length === 0) return startOfDay(new Date());
+    return startOfDay(
+      transaksiSinkron.reduce(
+        (min, t) => (t.tanggal < min ? t.tanggal : min),
+        transaksiSinkron[0].tanggal
+      )
     );
   }, [transaksiSinkron]);
 
   const [mulai, akhir] = useMemo(() => {
     const [a, b] = rentang(periode.value, periode.dari, periode.sampai);
-    const e = b && b < REFERENSI ? b : REFERENSI;
-    return [a ?? tanggalAwalData, e] as const;
+    const todayEnd = endOfDay(new Date());
+    return [a ?? tanggalAwalData, b ?? todayEnd] as const;
   }, [periode.value, periode.dari, periode.sampai, tanggalAwalData]);
 
   const valid = mulai <= akhir;
 
   const saring = (dari: Date, sampai: Date) =>
     transaksiSinkron.filter(
-      t =>
+      (t) =>
         t.tanggal >= dari &&
         t.tanggal <= sampai &&
-        (!jenis || t.jenis === jenis) &&
         (!sumber || (t.jenis === "Pendapatan" && t.sumber === sumber)) &&
         (!produk || (t.jenis === "Pendapatan" && t.produk === produk))
     );
@@ -196,29 +259,29 @@ export default function LaporanView() {
   const data = useMemo(
     () => (valid ? saring(mulai, akhir) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mulai, akhir, jenis, sumber, produk, transaksiSinkron]
+    [mulai, akhir, sumber, produk, transaksiSinkron]
   );
 
   const sebelum = useMemo(() => {
     if (!valid) return [];
-    const hari = Math.round((+akhir - +mulai) / DAY) + 1;
-    const e = tambah(mulai, -1);
-    return saring(tambah(e, -(hari - 1)), e);
+    const hari = Math.round((+startOfDay(akhir) - +startOfDay(mulai)) / DAY) + 1;
+    const e = endOfDay(tambah(startOfDay(mulai), -1));
+    return saring(startOfDay(tambah(e, -(hari - 1))), e);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mulai, akhir, jenis, sumber, produk, transaksiSinkron]);
+  }, [mulai, akhir, sumber, produk, transaksiSinkron]);
 
   const pend = jumlah(data, "Pendapatan");
   const peng = jumlah(data, "Pengeluaran");
   const laba = pend - peng;
-  const nTrx = data.filter(t => t.jenis === "Pendapatan").length;
+  const nTrx = data.filter((t) => t.jenis === "Pendapatan").length;
 
-  const { mode, out: bucket } = useMemo(
+  const { out: bucket } = useMemo(
     () => (valid ? buatBucket(mulai, akhir) : { mode: "Harian", out: [] }),
     [mulai, akhir, valid]
   );
 
-  const baris = bucket.map(b => {
-    const x = data.filter(t => t.tanggal >= b.dari && t.tanggal <= b.sampai);
+  const baris = bucket.map((b) => {
+    const x = data.filter((t) => t.tanggal >= b.dari && t.tanggal <= b.sampai);
     return {
       id: b.label,
       label: b.label,
@@ -226,11 +289,10 @@ export default function LaporanView() {
       peng: jumlah(x, "Pengeluaran"),
     };
   });
-  const maks = Math.max(1, ...baris.flatMap(b => [b.pend, b.peng]));
 
   const perProduk = Object.entries(
     data
-      .filter(t => t.jenis === "Pendapatan")
+      .filter((t) => t.jenis === "Pendapatan")
       .reduce<Record<string, number>>(
         (m, t) => ({ ...m, [t.produk]: (m[t.produk] ?? 0) + t.jumlah }),
         {}
@@ -239,7 +301,7 @@ export default function LaporanView() {
 
   const perKategori = Object.entries(
     data
-      .filter(t => t.jenis === "Pengeluaran")
+      .filter((t) => t.jenis === "Pengeluaran")
       .reduce<Record<string, number>>(
         (m, t) => ({ ...m, [t.kategori]: (m[t.kategori] ?? 0) + t.jumlah }),
         {}
@@ -247,12 +309,12 @@ export default function LaporanView() {
   ).sort((a, b) => b[1] - a[1]);
 
   const kolom: Column<(typeof baris)[number]>[] = [
-    { header: "Periode", cell: r => <b>{r.label}</b> },
-    { header: "Pendapatan", cell: r => rp(r.pend) },
-    { header: "Pengeluaran", cell: r => rp(r.peng) },
+    { header: "Periode", cell: (r) => <b>{r.label}</b> },
+    { header: "Pendapatan", cell: (r) => rp(r.pend) },
+    { header: "Refund Klaim", cell: (r) => rp(r.peng) },
     {
-      header: "Laba / Rugi",
-      cell: r => {
+      header: "Pendapatan Bersih",
+      cell: (r) => {
         const l = r.pend - r.peng;
         return (
           <b className={l >= 0 ? "text-emerald-600" : "text-red-600"}>
@@ -265,7 +327,6 @@ export default function LaporanView() {
 
   const ringkasFilter =
     [
-      jenis && `Jenis: ${jenis}`,
       sumber && `Sumber: ${sumber}`,
       produk && `Produk: ${produk}`,
     ]
@@ -277,8 +338,8 @@ export default function LaporanView() {
     ["Periode", `${fmtTanggal(mulai)} - ${fmtTanggal(akhir)}`],
     ["Filter", ringkasFilter],
     [],
-    ["Periode", "Pendapatan (Rp)", "Pengeluaran (Rp)", "Laba/Rugi (Rp)"],
-    ...baris.map(b => [b.label, b.pend, b.peng, b.pend - b.peng]),
+    ["Periode", "Pendapatan (Rp)", "Refund Klaim (Rp)", "Pendapatan Bersih (Rp)"],
+    ...baris.map((b) => [b.label, b.pend, b.peng, b.pend - b.peng]),
     ["Total", pend, peng, laba],
   ];
 
@@ -293,7 +354,10 @@ export default function LaporanView() {
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <ResetDataButton label="Reset Data" />
+            <Button variant="outline" onClick={loadReport} disabled={loading}>
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+              Segarkan
+            </Button>
             <ExportMenu
               rows={csv}
               fileName={`laporan-keuangan-${isoTanggal(mulai)}_${isoTanggal(akhir)}.csv`}
@@ -302,16 +366,16 @@ export default function LaporanView() {
         }
       />
 
+      {error && (
+        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+          {error}
+        </div>
+      )}
+
       <FilterBar
         periode={periode}
         opsiPeriode={PERIODE_OPSI}
         filters={[
-          {
-            label: "Jenis",
-            value: jenis,
-            onChange: setJenis,
-            options: ["Pendapatan", "Pengeluaran"],
-          },
           {
             label: "Sumber",
             value: sumber,
@@ -338,18 +402,21 @@ export default function LaporanView() {
           variant="navy"
           label="Total Pendapatan"
           value={rpRingkas(pend)}
-          note={persen(pend, jumlah(sebelum, "Pendapatan"))}
+          note={
+            persen(pend, jumlah(sebelum, "Pendapatan")) ??
+            "Omzet ikan (di luar ongkir & garansi)"
+          }
           icon={Wallet}
         />
         <StatCard
-          label="Total Pengeluaran"
+          label="Refund Klaim Garansi"
           value={rpRingkas(peng)}
           note={persen(peng, jumlah(sebelum, "Pengeluaran"))}
           noteTone={peng > jumlah(sebelum, "Pengeluaran") ? "red" : "blue"}
           icon={ArrowDownRight}
         />
         <StatCard
-          label="Laba Bersih"
+          label="Pendapatan Bersih"
           value={rpRingkas(laba)}
           note={
             pend > 0
@@ -361,76 +428,31 @@ export default function LaporanView() {
         <StatCard
           label="Total Transaksi"
           value={`${nTrx} pesanan`}
-          note="Sinkron dengan pembayaran masuk"
+          note="Data langsung dari backend"
           icon={ShoppingBag}
         />
       </div>
 
-      {data.length === 0 ? (
+      {loading && !report ? (
         <Card>
           <p className="py-10 text-center text-primary-400">
-            Tidak ada transaksi pada filter ini. Coba ubah periode atau tekan
-            Reset.
+            Memuat laporan keuangan dari server...
+          </p>
+        </Card>
+      ) : data.length === 0 ? (
+        <Card>
+          <p className="py-10 text-center text-primary-400">
+            Tidak ada transaksi pada filter ini.
           </p>
         </Card>
       ) : (
         <div className="space-y-4">
           <Card>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold">Grafik {mode}</h3>
-              <div className="flex gap-3 text-xs text-primary-500">
-                <span className="flex items-center gap-1.5">
-                  <i className="h-2.5 w-2.5 rounded-sm bg-primary-400" />
-                  Pendapatan
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <i className="h-2.5 w-2.5 rounded-sm bg-secondary-400" />
-                  Pengeluaran
-                </span>
-              </div>
-            </div>
-            <div className="overflow-x-auto pb-1">
-              <div
-                className="flex h-52 items-end gap-2"
-                style={{ minWidth: Math.max(baris.length * 64, 320) }}
-              >
-                {baris.map((b, i) => (
-                  <div
-                    key={b.label}
-                    className="flex h-full flex-1 flex-col items-center gap-1"
-                    title={`${b.label}: pendapatan ${rp(b.pend)}, pengeluaran ${rp(b.peng)}`}
-                  >
-                    <div className="flex w-full flex-1 items-end justify-center gap-1">
-                      <div
-                        className="w-full max-w-[22px] origin-bottom animate-grow-y rounded-t-md bg-gradient-to-b from-primary-300 to-primary-500"
-                        style={{
-                          height: `${(b.pend / maks) * 100}%`,
-                          animationDelay: `${i * 40}ms`,
-                        }}
-                      />
-                      <div
-                        className="w-full max-w-[22px] origin-bottom animate-grow-y rounded-t-md bg-gradient-to-b from-secondary-300 to-secondary-500"
-                        style={{
-                          height: `${(b.peng / maks) * 100}%`,
-                          animationDelay: `${i * 40 + 20}ms`,
-                        }}
-                      />
-                    </div>
-                    <span className="whitespace-nowrap text-[10px] text-primary-400">
-                      {b.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </Card>
-
-          <Card>
             <h3 className="mb-2 font-semibold">Rincian Laba Rugi</h3>
             <DataTable
               columns={kolom}
               rows={[...baris, { id: "total", label: "Total", pend, peng }]}
-              rowClassName={r =>
+              rowClassName={(r) =>
                 r.id === "total" ? "bg-primary-50/70 font-bold" : ""
               }
             />
@@ -438,7 +460,7 @@ export default function LaporanView() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Rincian judul="Pendapatan per Produk" items={perProduk} />
-            <Rincian judul="Pengeluaran per Kategori" items={perKategori} />
+            <Rincian judul="Refund per Kategori" items={perKategori} />
           </div>
         </div>
       )}

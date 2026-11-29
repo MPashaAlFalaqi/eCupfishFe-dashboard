@@ -7,6 +7,7 @@ import FormField from "@/components/FormField";
 import { Button } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 import { useDashboardData } from "@/components/DashboardDataProvider";
+import { api, jsonBody } from "@/lib/api";
 import type { Ikan } from "@/lib/types";
 
 function Suffix({ children }: { children: React.ReactNode }) {
@@ -37,16 +38,19 @@ export default function KetersediaanModal({
   const [tersedia, setTersedia] = useState(true);
   const [otomatis, setOtomatis] = useState(true);
   const [stokBaru, setStokBaru] = useState(0);
+  const [alasan, setAlasan] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (ikan) {
       setTersedia(ikan.status === "Tersedia");
       setStokBaru(ikan.stok);
+      setAlasan("");
     }
   }, [ikan]);
 
-  const handleSimpan = () => {
-    if (!ikan || !updateIkan) return;
+  const handleSimpan = async () => {
+    if (!ikan) return;
     const statusAkhir = otomatis
       ? stokBaru > 0
         ? "Tersedia"
@@ -54,13 +58,35 @@ export default function KetersediaanModal({
       : tersedia
       ? "Tersedia"
       : "Habis";
-    updateIkan(ikan.id, {
-      stok: Math.max(0, stokBaru),
-      status: statusAkhir,
-      publish: statusAkhir === "Tersedia",
-    });
-    toast("Ketersediaan stok diperbarui");
-    onClose();
+
+    setSaving(true);
+    try {
+      if (/^\d+$/.test(ikan.id)) {
+        await api(`/api/seller/products/${ikan.id}/availability`, {
+          method: "PATCH",
+          body: jsonBody({
+            stock: Math.max(0, stokBaru),
+            autoStatus: otomatis,
+            status: statusAkhir === "Tersedia" ? "AVAILABLE" : "SOLD_OUT",
+            reason: alasan.trim() || undefined,
+          }),
+        });
+      }
+
+      if (updateIkan) {
+        updateIkan(ikan.id, {
+          stok: Math.max(0, stokBaru),
+          status: statusAkhir,
+          publish: statusAkhir === "Tersedia",
+        });
+      }
+      toast("Ketersediaan stok diperbarui di database");
+      onClose();
+    } catch (err: any) {
+      toast(err?.message || "Gagal memperbarui ketersediaan");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -80,12 +106,12 @@ export default function KetersediaanModal({
       }
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             Batal
           </Button>
-          <Button onClick={handleSimpan}>
+          <Button onClick={handleSimpan} disabled={saving}>
             <Check size={16} />
-            Simpan Perubahan
+            {saving ? "Menyimpan..." : "Simpan Perubahan"}
           </Button>
         </>
       }
@@ -140,6 +166,8 @@ export default function KetersediaanModal({
           className="input"
           rows={3}
           placeholder="cth. Sedang dipindahkan ke kolam lain untuk sortasi ulang"
+          value={alasan}
+          onChange={e => setAlasan(e.target.value)}
         />
       </FormField>
     </Modal>

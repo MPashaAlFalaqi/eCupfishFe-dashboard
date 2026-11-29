@@ -1,14 +1,47 @@
 "use client";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Bell, Menu, PanelLeft } from "lucide-react";
 import Breadcrumb from "./Breadcrumb";
 import { useShell } from "./ShellProvider";
-import { useDashboardData } from "./DashboardDataProvider";
+import { api, session } from "@/lib/api";
 
 export default function Navbar() {
   const { collapsed, toggleCollapsed, setMobileOpen } = useShell();
-  const { notif } = useDashboardData();
-  const unread = notif.filter(n => !n.dibaca).length;
+  const path = usePathname();
+  const [unread, setUnread] = useState(0);
+
+  const loadUnread = useCallback(async () => {
+    if (!session.token) return;
+    try {
+      const res = await api<{ unreadCount?: number; data?: { isRead: boolean }[] }>(
+        "/api/notifications"
+      );
+      if (typeof res.unreadCount === "number") {
+        setUnread(res.unreadCount);
+      } else if (Array.isArray(res.data)) {
+        setUnread(res.data.filter((n) => !n.isRead).length);
+      }
+    } catch {
+      // Abaikan jika gagal memuat badge notifikasi
+    }
+  }, []);
+
+  useEffect(() => {
+    loadUnread();
+  }, [loadUnread, path]);
+
+  useEffect(() => {
+    const onUpdated = () => loadUnread();
+    window.addEventListener("ecf-notifications-updated", onUpdated);
+    const timer = setInterval(loadUnread, 15000);
+    return () => {
+      window.removeEventListener("ecf-notifications-updated", onUpdated);
+      clearInterval(timer);
+    };
+  }, [loadUnread]);
+
   const btn =
     "h-9 w-9 shrink-0 place-items-center rounded-lg text-primary-700 transition hover:bg-primary-50 active:scale-95";
 
