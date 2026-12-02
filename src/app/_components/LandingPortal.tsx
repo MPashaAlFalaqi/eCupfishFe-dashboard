@@ -26,9 +26,9 @@ import {
 } from "lucide-react";
 
 const RELEASE_TAG_URL =
-  "https://github.com/MPashaAlFalaqi/Ecupfish-mobile-flutter/releases/tag/v1.0.1";
+  "https://github.com/MPashaAlFalaqi/Ecupfish-mobile-flutter/releases/tag/v1.0.0";
 const RELEASE_BASE =
-  "https://github.com/MPashaAlFalaqi/Ecupfish-mobile-flutter/releases/download/v1.0.1";
+  "https://github.com/MPashaAlFalaqi/Ecupfish-mobile-flutter/releases/download/v1.0.0";
 
 const EASE_SMOOTH = [0.22, 1, 0.36, 1] as const;
 
@@ -72,7 +72,7 @@ const APK_VARIANTS = [
     description:
       "Pilihan utama untuk mayoritas smartphone Android modern keluaran 2018 ke atas (Samsung, Xiaomi, OPPO, vivo, Realme, Pixel, Infinix 64-bit).",
     buttonLabel: "Download APK (arm64-v8a)",
-    href: `${RELEASE_BASE}/eCupFish-v1.0.1-arm64-v8a.apk`,
+    href: `${RELEASE_BASE}/eCupFish-v1.0.0-arm64-v8a.apk`,
   },
   {
     id: "armv7",
@@ -84,7 +84,7 @@ const APK_VARIANTS = [
     description:
       "Cocok untuk perangkat Android generasi lama berbasis 32-bit agar tetap ringan dan berjalan stabil di RAM terbatas.",
     buttonLabel: "Download APK (armeabi-v7a)",
-    href: `${RELEASE_BASE}/eCupFish-v1.0.1-armeabi-v7a.apk`,
+    href: `${RELEASE_BASE}/eCupFish-v1.0.0-armeabi-v7a.apk`,
   },
   {
     id: "x86_64",
@@ -96,7 +96,7 @@ const APK_VARIANTS = [
     description:
       "Khusus untuk tablet Android berprosesor Intel/AMD atau pengujian melalui Android Emulator di laptop/PC.",
     buttonLabel: "Download APK (x86_64)",
-    href: `${RELEASE_BASE}/eCupFish-v1.0.1-x86_64.apk`,
+    href: `${RELEASE_BASE}/eCupFish-v1.0.0-x86_64.apk`,
   },
 ];
 
@@ -109,7 +109,7 @@ const INSTALL_STEPS = [
   {
     step: "02",
     title: "Buka File Hasil Unduhan",
-    desc: "Ketuk file eCupFish-v1.0.1-*.apk dari notifikasi browser atau folder Download di HP Anda.",
+    desc: "Ketuk file eCupFish-v1.0.0-*.apk dari notifikasi browser atau folder Download di HP Anda.",
   },
   {
     step: "03",
@@ -298,7 +298,7 @@ export default function LandingPortal() {
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-secondary-300 opacity-75" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-secondary-400" />
                     </span>
-                    Versi 1.0.1 • Aplikasi Resmi Android
+                    Versi 1.0.0 • Aplikasi Resmi Android
                   </motion.div>
 
                   <motion.h1
@@ -576,7 +576,7 @@ export default function LandingPortal() {
                 Pilih Tipe Aplikasi Sesuai Perangkat Android Anda
               </h2>
               <p className="mt-3 text-sm sm:text-base text-primary-700/90">
-                Tersedia 3 varian instalasi APK resmi (v1.0.1) agar ukuran unduhan
+                Tersedia 3 varian instalasi APK resmi (v1.0.0) agar ukuran unduhan
                 lebih hemat dan optimal di setiap arsitektur perangkat.
               </p>
             </motion.div>
@@ -819,7 +819,7 @@ export default function LandingPortal() {
                 rel="noreferrer"
                 className="hover:text-white transition-colors"
               >
-                Rilis GitHub v1.0.1
+                Rilis GitHub v1.0.0
               </a>
             </div>
           </div>

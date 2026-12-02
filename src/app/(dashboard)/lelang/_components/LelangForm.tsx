@@ -20,6 +20,7 @@ import { Badge, Button, Card } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 import { useDashboardData } from "@/components/DashboardDataProvider";
 import { api, jsonBody } from "@/lib/api";
+import { uploadProductMediaFiles } from "@/lib/cloudinaryUpload";
 import { toIkan, type ApiProduct } from "@/lib/products";
 import { toSesiLelang, type ApiAuction } from "@/lib/auctions";
 import type { Ikan } from "@/lib/types";
@@ -87,18 +88,9 @@ export default function LelangForm({ onSuccess, onCancel }: LelangFormProps) {
     setSubmitting(true);
     try {
       if (/^\d+$/.test(ikan.id)) {
-        // Jika penjual mengunggah file video baru khusus untuk ikan ini, simpan ke media produk terlebih dahulu
+        // Jika penjual mengunggah file video baru khusus untuk ikan ini, unggah langsung ke Cloudinary / backend
         if (videoFile) {
-          try {
-            const formData = new FormData();
-            formData.append("files", videoFile);
-            await api(`/api/seller/products/${ikan.id}/media`, {
-              method: "POST",
-              body: formData,
-            });
-          } catch {
-            // Abaikan error media agar proses lelang tetap berlanjut
-          }
+          await uploadProductMediaFiles(ikan.id, [videoFile]);
         }
 
         const res = await api<{ data: ApiAuction }>("/api/seller/auctions", {
@@ -118,7 +110,7 @@ export default function LelangForm({ onSuccess, onCancel }: LelangFormProps) {
           const sesiBaru = toSesiLelang(res.data);
           addSesi({
             ...sesiBaru,
-            videoUrl: activeVideo || sesiBaru.videoUrl,
+            videoUrl: sesiBaru.videoUrl || ikan.videoUrl,
             fotoUrl: ikan.fotoUrl || sesiBaru.fotoUrl,
           });
         }
