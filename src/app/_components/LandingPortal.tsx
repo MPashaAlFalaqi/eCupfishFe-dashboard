@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import {
   AnimatePresence,
@@ -161,6 +161,28 @@ export default function LandingPortal() {
     setIsAndroid(/Android/i.test(navigator.userAgent));
   }, []);
 
+  const handleNavClick = (e: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (!href.startsWith("#")) return;
+    e.preventDefault();
+    const wasOpen = mobileMenuOpen;
+    if (wasOpen) {
+      setMobileMenuOpen(false);
+    }
+    const targetId = href.slice(1);
+    const performScroll = () => {
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      const targetY = el.getBoundingClientRect().top + window.scrollY - 68;
+      window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
+      window.history.replaceState(null, "", href);
+    };
+    if (wasOpen) {
+      window.setTimeout(performScroll, 260);
+    } else {
+      performScroll();
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-surface text-primary-950 flex flex-col overflow-x-clip">
@@ -190,6 +212,7 @@ export default function LandingPortal() {
                 <a
                   key={item.href}
                   href={item.href}
+                  onClick={(e) => handleNavClick(e, item.href)}
                   className="relative py-1 hover:text-primary-950 transition-colors after:absolute after:bottom-0 after:left-0 after:h-0.5 after:w-0 after:rounded-full after:bg-secondary-500 after:transition-all after:duration-300 hover:after:w-full"
                 >
                   {item.label}
@@ -238,7 +261,7 @@ export default function LandingPortal() {
                     <a
                       key={item.href}
                       href={item.href}
-                      onClick={() => setMobileMenuOpen(false)}
+                      onClick={(e) => handleNavClick(e, item.href)}
                       className="rounded-xl px-3 py-2.5 text-sm font-semibold text-primary-800 hover:bg-primary-50 transition-colors"
                     >
                       {item.label}
@@ -336,6 +359,7 @@ export default function LandingPortal() {
                       whileHover={{ scale: 1.03, y: -2 }}
                       whileTap={{ scale: 0.97 }}
                       href="#pilih-apk"
+                      onClick={(e) => handleNavClick(e, "#pilih-apk")}
                       className="group relative inline-flex items-center gap-2 overflow-hidden rounded-xl bg-gradient-to-b from-secondary-400 to-secondary-500 px-6 py-3.5 text-sm font-bold text-primary-950 shadow-lg shadow-secondary-500/25 hover:from-secondary-300 hover:to-secondary-400 transition-all"
                     >
                       <Download className="h-4 w-4 transition-transform group-hover:translate-y-0.5" />
@@ -497,7 +521,7 @@ export default function LandingPortal() {
           </section>
 
           {/* Highlight Fitur Section */}
-          <section id="fitur" className="mx-auto max-w-6xl px-4 pt-14 sm:px-6 sm:pt-16">
+          <section id="fitur" className="scroll-mt-20 mx-auto max-w-6xl px-4 pt-14 sm:px-6 sm:pt-16">
             <motion.div
               initial={{ opacity: 0, y: 18 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -549,7 +573,7 @@ export default function LandingPortal() {
           {/* Pilihan Varian APK Section */}
           <section
             id="pilih-apk"
-            className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20"
+            className="scroll-mt-20 mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20"
           >
             <motion.div
               initial={{ opacity: 0, y: 18 }}
@@ -666,7 +690,7 @@ export default function LandingPortal() {
           {/* Panduan Singkat Instalasi */}
           <section
             id="panduan"
-            className="border-t border-primary-100 bg-white py-14 sm:py-16"
+            className="scroll-mt-20 border-t border-primary-100 bg-white py-14 sm:py-16"
           >
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
               <motion.div
@@ -721,7 +745,7 @@ export default function LandingPortal() {
           </section>
 
           {/* FAQ Accordion Section */}
-          <section id="faq" className="mx-auto max-w-4xl px-4 py-14 sm:px-6 sm:py-16">
+          <section id="faq" className="scroll-mt-20 mx-auto max-w-4xl px-4 py-14 sm:px-6 sm:py-16">
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -807,7 +831,11 @@ export default function LandingPortal() {
             </div>
 
             <div className="flex flex-wrap items-center gap-5 font-medium">
-              <a href="#pilih-apk" className="hover:text-white transition-colors">
+              <a
+                href="#pilih-apk"
+                onClick={(e) => handleNavClick(e, "#pilih-apk")}
+                className="hover:text-white transition-colors"
+              >
                 Download APK
               </a>
               <Link href="/login" className="hover:text-white transition-colors">
