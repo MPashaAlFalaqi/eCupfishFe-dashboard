@@ -66,7 +66,7 @@ export default function PesananView({ data }: { data?: Pesanan[] }) {
     loadOrders();
   }, []);
 
-  // Urutkan ID pesanan dari 1 (terkecil/atas) ke terbesar
+  // Urutkan ID pesanan terbaru (terbesar) di paling atas
   const items = deduplicatePesanan(
     apiOrders ?? (ctxPesanan.length > 0 ? ctxPesanan : data ?? [])
   )
@@ -74,8 +74,8 @@ export default function PesananView({ data }: { data?: Pesanan[] }) {
     .sort((a, b) => {
       const numA = parseInt(a.id.replace(/\D/g, ""), 10);
       const numB = parseInt(b.id.replace(/\D/g, ""), 10);
-      if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-      return a.id.localeCompare(b.id);
+      if (!isNaN(numA) && !isNaN(numB)) return numB - numA;
+      return b.id.localeCompare(a.id);
     });
 
   const promptDeleteOrder = (id: string) => {
